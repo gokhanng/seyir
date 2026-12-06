@@ -195,6 +195,10 @@ private fun MultiViewContent(cfg: PlayerConfig, channels: List<Stream>, start: I
     }
 
     BackHandler { onBack() }
+    DisposableEffect(Unit) {
+        dev.iptv.player.download.Downloads.hold(context)
+        onDispose { dev.iptv.player.download.Downloads.release(context) }
+    }
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(picking) { if (!picking) runCatching { focus.requestFocus() } }

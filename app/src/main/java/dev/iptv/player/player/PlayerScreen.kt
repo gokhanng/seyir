@@ -350,6 +350,15 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
 
     val aspectMode = AspectMode.fromKey(aspect)
 
+    // Downloads wait while this player streams from the provider (often one connection per account);
+    // they keep going while a downloaded file plays from disk.
+    var localPlayback by remember { mutableStateOf(false) }
+    DisposableEffect(localPlayback) {
+        val holding = !localPlayback // captured: the state already holds the new value when this is disposed
+        if (holding) dev.iptv.player.download.Downloads.hold(context)
+        onDispose { if (holding) dev.iptv.player.download.Downloads.release(context) }
+    }
+
     // Picture-in-Picture: while a live channel plays, HOME shrinks the player (MainActivity.onUserLeaveHint).
     val inPip by PipState.inPip.collectAsState()
     val activity = remember(context) { context.findActivity() }
@@ -448,7 +457,13 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
     }
 
     fun buildItem(s: Stream): MediaItem {
-        val url = if (s.type == ContentType.LIVE) dev.iptv.player.data.applyLiveStreamFormat(s.url, cfg.liveStreamFormat) else s.url
+        // A downloaded movie / episode plays from disk (offline too).
+        val localFile = if (s.type == ContentType.LIVE) null else dev.iptv.player.download.Downloads.localFile(playlist.id, s)
+        val url = when {
+            localFile != null -> Uri.fromFile(localFile).toString()
+            s.type == ContentType.LIVE -> dev.iptv.player.data.applyLiveStreamFormat(s.url, cfg.liveStreamFormat)
+            else -> s.url
+        }
         return MediaItem.Builder()
             .setUri(url)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(s.name).build())
@@ -600,6 +615,8 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
                 setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED)
             }
         }.build()
+        if (!live) dev.iptv.player.download.Downloads.ensureLoaded(context)
+        localPlayback = !live && dev.iptv.player.download.Downloads.localFile(playlist.id, current) != null
         val start = if (live) 0L else repo.store.position(favoriteKey(playlist, current))
         player.setMediaItem(buildItem(current), start)
         player.prepare()

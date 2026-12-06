@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.CalendarViewWeek
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Add
@@ -100,7 +101,8 @@ enum class Section(val labelRes: Int, val icon: ImageVector) {
     HOME(R.string.play_section_home, Icons.Rounded.Home),
     LIVE(R.string.play_section_live, Icons.Rounded.LiveTv),
     MOVIES(R.string.play_section_movies, Icons.Rounded.Movie),
-    SERIES(R.string.play_section_series, Icons.Rounded.VideoLibrary);
+    SERIES(R.string.play_section_series, Icons.Rounded.VideoLibrary),
+    DOWNLOADS(R.string.dl_section, Icons.Rounded.Download);
 
     val label: String
         @Composable get() = stringResource(labelRes)
@@ -311,6 +313,7 @@ fun HomeScreen(
                         Section.LIVE -> LiveSection(repo, playlist, actions, onSearch = { searchType = ContentType.LIVE; initialFocus = true }, onRecordings = { recordings = true }, focusTrigger = contentFocusTrigger)
                         Section.MOVIES -> VodSection(repo, playlist, ContentType.MOVIE, actions, onSearch = { searchType = ContentType.MOVIE; initialFocus = true }, focusTrigger = contentFocusTrigger)
                         Section.SERIES -> VodSection(repo, playlist, ContentType.SERIES, actions, onSearch = { searchType = ContentType.SERIES; initialFocus = true }, focusTrigger = contentFocusTrigger)
+                        Section.DOWNLOADS -> DownloadsSection(repo, playlist, onPlay)
                     }
                 }
             }

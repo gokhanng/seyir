@@ -69,6 +69,10 @@
             android:name=".record.RecordingService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".download.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <receiver android:name=".record.RecordingAlarmReceiver" android:exported="false" />
         <receiver android:name=".record.RecordingBootReceiver" android:exported="true">
             <intent-filter>

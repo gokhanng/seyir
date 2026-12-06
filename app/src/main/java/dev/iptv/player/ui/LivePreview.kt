@@ -97,7 +97,14 @@ fun rememberLivePreview(repo: Repository): LivePreview? {
     val context = LocalContext.current
     val cfg by produceState<PlayerConfig?>(null) { value = PlayerConfig.load(repo.settings) }
     val preview = remember(cfg) { cfg?.let { LivePreview(context, it) } }
-    DisposableEffect(preview) { onDispose { preview?.release() } }
+    DisposableEffect(preview) {
+        // The preview streams a live channel: downloads wait so they do not take the provider's connection.
+        if (preview != null) dev.iptv.player.download.Downloads.hold(context)
+        onDispose {
+            preview?.release()
+            if (preview != null) dev.iptv.player.download.Downloads.release(context)
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, preview) {
         val observer = LifecycleEventObserver { _, event ->

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dl_section">İndirilenler</string>
+    <string name="dl_download">İndir</string>
+    <string name="dl_downloading">İndiriliyor %1$d%%</string>
+    <string name="dl_queued">Sırada</string>
+    <string name="dl_paused">Duraklatıldı</string>
+    <string name="dl_done">İndirildi</string>
+    <string name="dl_failed">Hata</string>
+    <string name="dl_season">Sezonu indir (%1$d bölüm)</string>
+    <string name="dl_season_done">Sezon indirildi</string>
+    <string name="dl_season_progress">Sezon indiriliyor (%1$d/%2$d)</string>
+    <string name="dl_delete">İndirmeyi sil</string>
+    <string name="dl_delete_confirm">\"%1$s\" bu cihazdan silinsin mi?</string>
+    <string name="dl_pause">Duraklat</string>
+    <string name="dl_resume">Devam et</string>
+    <string name="dl_retry">Tekrar dene</string>
+    <string name="dl_resume_all">Tümünü sürdür</string>
+    <string name="dl_empty">Henüz indirme yok</string>
+    <string name="dl_empty_hint">Film veya dizi sayfasındaki İndir butonuyla ekleyin. İndirilenler internet olmadan da izlenir.</string>
+    <string name="dl_storage">%1$s boş</string>
+    <string name="dl_notice">Bir yayın oynarken indirme bekler, bitince kendiliğinden devam eder. Sağlayıcınızın indirmeye izin verdiğinden emin olun.</string>
+    <string name="dl_added">İndirme sırasına eklendi</string>
+    <string name="dl_channel_name">İndirmeler</string>
+    <string name="dl_notification_title">İndiriliyor</string>
+    <string name="dl_pause_all">Durdur</string>
+    <string name="dl_error_hls">Bu yayın HLS biçiminde, indirilemiyor</string>
+    <string name="dl_error_http">Sunucu hatası (%1$d)</string>
+    <string name="dl_error_space">Yeterli boş alan yok</string>
+    <string name="dl_error_empty">Sunucu boş yanıt verdi</string>
+    <string name="dl_error_network">Bağlantı koptu</string>
+    <string name="dl_error_failed">İndirme başarısız</string>
+    <string name="dl_file_missing">İndirilen dosya bulunamadı</string>
+</resources>

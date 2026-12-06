@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         hideSystemBars()
+        // Continue downloads left in the queue (app killed, phone restarted).
+        if (savedInstanceState == null) dev.iptv.player.download.Downloads.kick(this)
         // Phones (Android 13+) need the notification permission for EPG reminders and the recording service.
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED

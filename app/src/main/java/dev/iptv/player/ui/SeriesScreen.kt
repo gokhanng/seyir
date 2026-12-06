@@ -29,6 +29,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Downloading
+import androidx.compose.material.icons.rounded.ErrorOutline
+import dev.iptv.player.download.DlStatus
+import dev.iptv.player.download.Download
+import dev.iptv.player.download.DownloadDb
+import dev.iptv.player.download.Downloads
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.WatchLater
@@ -149,6 +157,16 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
             .associate { resolvedId(it) to it.positionMs }
     }
     var pendingEpisode by remember { mutableStateOf<Int?>(null) }
+    val seriesDownloads by remember(playlist.id, seriesId) { DownloadDb.get(uiContext).dao().observeSeries(playlist.id, seriesId) }
+        .collectAsState(initial = emptyList())
+    val downloadByEpisode = remember(seriesDownloads) { seriesDownloads.associateBy { it.streamId } }
+    var episodeMenu by remember { mutableStateOf<Download?>(null) }
+    fun enqueueDownloads(streams: List<Stream>) {
+        scope.launch {
+            Downloads.enqueue(uiContext, playlist, streams, seriesName = info.name)
+            android.widget.Toast.makeText(uiContext, uiContext.getString(R.string.dl_added), android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val lastEntry = remember(history, all, idBySeasonEp) {
         history.filter { it.seriesId == seriesId && it.playlistId == playlist.id && all.any { s -> s.id == resolvedId(it) } }.maxByOrNull { it.updatedAt }
     }
@@ -263,6 +281,27 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
                     if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     modifier = Modifier.fillMaxWidth(),
                 ) { scope.launch { repo.store.toggleFavorite(favKey) } }
+                if (episodes.isNotEmpty()) {
+                    val seasonDownloads = episodes.mapNotNull { downloadByEpisode[it.id] }
+                    val done = seasonDownloads.count { it.status == DlStatus.DONE }
+                    val active = seasonDownloads.any { it.status == DlStatus.QUEUED || it.status == DlStatus.RUNNING }
+                    Spacer(Modifier.height(8.dp))
+                    ActionButton(
+                        when {
+                            done == episodes.size -> uiContext.getString(R.string.dl_season_done)
+                            active -> uiContext.getString(R.string.dl_season_progress, done, episodes.size)
+                            else -> uiContext.getString(R.string.dl_season, episodes.size - done)
+                        },
+                        when {
+                            done == episodes.size -> Icons.Rounded.DownloadDone
+                            active -> Icons.Rounded.Downloading
+                            else -> Icons.Rounded.Download
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (done < episodes.size) enqueueDownloads(episodes.filter { downloadByEpisode[it.id]?.status != DlStatus.DONE })
+                    }
+                }
                 if (repo.tmdb.configured) {
                     Text(uiContext.getString(R.string.ui_tmdb_notice), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
                 }
@@ -374,6 +413,9 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
                             durationLabel = durationLabel,
                             progress = progressById[e.id],
                             onClick = { if (resumeById[e.id] != null) pendingEpisode = allIndex else onPlay(all, allIndex) },
+                            // Long-press: download this episode, or manage its download.
+                            onLongClick = { downloadByEpisode[e.id]?.let { episodeMenu = it } ?: enqueueDownloads(listOf(e)) },
+                            download = downloadByEpisode[e.id],
                             modifier = if (i == epEntryIndex) epEntryFocus.attach() else Modifier,
                             onFocused = { lastFocusedEp = i },
                         )
@@ -381,6 +423,12 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
                 }
             }
         }
+    }
+    episodeMenu?.let { d ->
+        DownloadMenu(d, onPlay = {
+            val i = all.indexOfFirst { it.id == d.streamId }
+            if (i >= 0) onPlay(all, i)
+        }, onDismiss = { episodeMenu = null })
     }
     pendingEpisode?.let { i ->
         val e = all[i]
@@ -442,16 +490,19 @@ private fun EpisodeRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+    download: Download? = null,
 ) {
     val uiContext = LocalContext.current
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier
             .fillMaxWidth()
             .height(84.dp)
-            .pointerClick(onClick)
+            .pointerClick(onClick, onLongClick)
             .onFocusChanged {
                 val now = it.isFocused || it.hasFocus
                 if (now && !focused) onFocused()
@@ -542,6 +593,26 @@ private fun EpisodeRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            if (download != null) {
+                val downloading = download.status == DlStatus.RUNNING
+                Icon(
+                    when (download.status) {
+                        DlStatus.DONE -> Icons.Rounded.DownloadDone
+                        DlStatus.FAILED -> Icons.Rounded.ErrorOutline
+                        else -> Icons.Rounded.Downloading
+                    },
+                    contentDescription = downloadStatusLabel(download),
+                    tint = when (download.status) {
+                        DlStatus.DONE -> Palette.Primary
+                        DlStatus.FAILED -> Palette.Live
+                        else -> Palette.TextMuted
+                    },
+                    modifier = Modifier.padding(end = 6.dp).size(22.dp),
+                )
+                if (downloading) {
+                    Text("${downloadPercent(download)}%", style = MaterialTheme.typography.labelMedium, color = Palette.TextMuted, modifier = Modifier.padding(end = 6.dp))
                 }
             }
             if (progress != null && progress >= WATCHED_FRACTION) {

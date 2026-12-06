@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +37,12 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.WatchLater
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Theaters
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Downloading
+import dev.iptv.player.download.DlStatus
+import dev.iptv.player.download.DownloadDb
+import dev.iptv.player.download.Downloads
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -148,6 +155,9 @@ private fun MovieDetail(
     val watchLater by repo.store.watchLater.collectAsState(initial = emptySet())
     val isLater = key in watchLater
     val progress by repo.history.entries.collectAsState(initial = emptyList())
+    val downloadId = remember(playlist.id, stream.id) { Downloads.idOf(playlist, stream) }
+    val download by remember(downloadId) { DownloadDb.get(context).dao().observe(downloadId) }.collectAsState(initial = null)
+    var downloadMenu by remember { androidx.compose.runtime.mutableStateOf(false) }
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
     val info by produceState<VodInfo?>(data.info, stream.id, data.info) {
@@ -206,7 +216,7 @@ private fun MovieDetail(
             info?.cast?.let { CreditLine(uiContext.getString(R.string.ui_cast), it) }
 
             // One row of labelled actions, primary first (Netflix-like); no long-press needed.
-            Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(top = 18.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (data.resumeMs > 0) {
                     ActionButton(
                         uiContext.getString(R.string.ui_resume_position, formatPosition(data.resumeMs)),
@@ -240,8 +250,26 @@ private fun MovieDetail(
                     if (isFavorite) uiContext.getString(R.string.ui_remove_favorites) else uiContext.getString(R.string.ui_add_favorites),
                     if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 ) { scope.launch { repo.store.toggleFavorite(key) } }
+                ActionButton(
+                    download?.let { downloadStatusLabel(it) } ?: uiContext.getString(R.string.dl_download),
+                    when (download?.status) {
+                        null -> Icons.Rounded.Download
+                        DlStatus.DONE -> Icons.Rounded.DownloadDone
+                        else -> Icons.Rounded.Downloading
+                    },
+                ) {
+                    if (download == null) {
+                        scope.launch {
+                            Downloads.enqueue(context, playlist, listOf(stream))
+                            android.widget.Toast.makeText(context, uiContext.getString(R.string.dl_added), android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        downloadMenu = true
+                    }
+                }
                 info?.trailer?.let { id -> ActionButton(uiContext.getString(R.string.ui_trailer), Icons.Rounded.Theaters) { openTrailer(context, id) } }
             }
+            if (downloadMenu) download?.let { d -> DownloadMenu(d, onPlay = { onPlay(listOf(stream), 0) }, onDismiss = { downloadMenu = false }) }
 
             if (data.similar.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
