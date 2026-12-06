@@ -84,7 +84,7 @@ class XtreamApi(
                 rating = o.str("rating").cleanRating(),
                 year = o.str("year").blankToNull(),
                 genre = o.str("genre").blankToNull(),
-                added = o.str("added")?.toLongOrNull(),
+                added = parseAddedTimestamp(o.str("added")),
                 tmdbId = o.tmdbId(),
             )
         }
@@ -102,7 +102,7 @@ class XtreamApi(
                 plot = o.str("plot").blankToNull(),
                 backdrop = o.firstStr("backdrop_path"),
                 genre = o.str("genre").blankToNull(),
-                added = o.str("last_modified")?.toLongOrNull(),
+                added = parseAddedTimestamp(o.str("last_modified")) ?: parseAddedTimestamp(o.str("added")),
                 tmdbId = o.tmdbId(),
             )
         }
@@ -195,6 +195,30 @@ class XtreamApi(
 private fun JsonElement?.objects(): List<JsonObject> = (this as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
 private fun JsonObject.tmdbId(): Long? = (str("tmdb_id") ?: str("tmdb"))?.trim()?.toLongOrNull()?.takeIf { it > 0 }
+
+/** Parses Xtream `added` / `last_modified` values (epoch seconds, epoch millis, or `yyyy-MM-dd[ HH:mm:ss]`) into UTC epoch seconds. */
+internal fun parseAddedTimestamp(raw: String?): Long? {
+    val s = raw?.trim()?.takeIf { it.isNotEmpty() && it != "0" } ?: return null
+    s.toLongOrNull()?.let { n ->
+        if (n <= 0L) return null
+        return if (n > 100_000_000_000L) n / 1000L else n
+    }
+    s.toDoubleOrNull()?.toLong()?.takeIf { it > 0L }?.let { n ->
+        return if (n > 100_000_000_000L) n / 1000L else n
+    }
+    val dateMatch = Regex("""^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?""").find(s) ?: return null
+    val cal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC"))
+    cal.clear()
+    cal.set(
+        dateMatch.groupValues[1].toInt(),
+        dateMatch.groupValues[2].toInt() - 1,
+        dateMatch.groupValues[3].toInt(),
+        dateMatch.groupValues[4].toIntOrNull() ?: 0,
+        dateMatch.groupValues[5].toIntOrNull() ?: 0,
+        dateMatch.groupValues[6].toIntOrNull() ?: 0,
+    )
+    return (cal.timeInMillis / 1000L).takeIf { it > 0L }
+}
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 private fun String?.blankToNull(): String? = this?.takeIf { it.isNotBlank() }
 

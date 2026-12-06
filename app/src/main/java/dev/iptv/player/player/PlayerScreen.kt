@@ -183,8 +183,10 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var index by rememberSaveable { mutableIntStateOf(PlayerQueue.index.coerceIn(0, items.lastIndex)) }
+    val safeIndex = index.coerceIn(0, items.lastIndex)
+    if (safeIndex != index) index = safeIndex
     var previousIndex by rememberSaveable { mutableIntStateOf(-1) }
-    val current = items[index]
+    val current = items[safeIndex]
     val live = current.type == ContentType.LIVE
 
     val headers = remember { RequestHeaders() }
@@ -286,20 +288,48 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
                 .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i)).build()
         }
     }
-    // Default subtitle = the full track in the preferred language (not a forced one); a manual choice wins.
+    // Default subtitle = the last chosen subtitle preference (persisted to PreferredSubtitleLanguage).
+    var preferredSubtitleLang by rememberSaveable { mutableStateOf(cfg.subtitleLanguage) }
     var subtitleAuto by remember(current.id) { mutableStateOf(true) }
-    LaunchedEffect(tracks, subtitleAuto) {
-        val pref = cfg.subtitleLanguage
-        if (live || !subtitleAuto || pref.isBlank() || pref.equals("off", true)) return@LaunchedEffect
+    fun selectSubtitleAndRemember(option: TrackOption) {
+        subtitleAuto = false
+        player.selectTrack(C.TRACK_TYPE_TEXT, option)
+        subtitleSettingForOption(option)?.let { lang ->
+            preferredSubtitleLang = lang
+            repo.scope.launch { repo.settings.set(Setting.PreferredSubtitleLanguage, lang) }
+        }
+    }
+    LaunchedEffect(tracks, subtitleAuto, preferredSubtitleLang) {
+        if (live || !subtitleAuto) return@LaunchedEffect
+        val pref = preferredSubtitleLang
+        if (pref.isBlank() || pref.equals("off", true)) {
+            if (C.TRACK_TYPE_TEXT !in player.trackSelectionParameters.disabledTrackTypes) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
+            return@LaunchedEffect
+        }
         val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
             .flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }.map { g to it } }
-        val pick = subtitlePick(text.map { (g, i) -> g.getTrackFormat(i).let { f -> f.language to (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) } }, pref)
-            ?: return@LaunchedEffect
+        val candidates = text.map { (g, i) ->
+            val f = g.getTrackFormat(i)
+            SubtitleCandidate(
+                language = f.language,
+                label = f.label,
+                forced = isForcedSubtitle(f.selectionFlags, f.label),
+                sdh = isSdhSubtitle(f.roleFlags, f.label),
+            )
+        }
+        val pick = subtitlePickDetailed(candidates, pref) ?: return@LaunchedEffect
         val (g, i) = text[pick]
-        if (!g.isTrackSelected(i)) {
+        val disabled = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
+        if (disabled || !g.isTrackSelected(i)) {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i))
+                .build()
         }
     }
     var aspect by rememberSaveable { mutableStateOf(cfg.aspectMode) }
@@ -516,10 +546,12 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
         }
     }
 
-    // Media3 session: remote media keys and Google Assistant. Declared after the player effect so it is released first.
+    // Media3 session: remote media keys and Google Assistant. Unique session ID prevents collisions during fast transitions.
     DisposableEffect(player) {
-        val session = MediaSession.Builder(context, player).setId("iptv-player").build()
-        onDispose { session.release() }
+        val session = runCatching {
+            MediaSession.Builder(context, player).setId("iptv-player-${System.identityHashCode(player)}").build()
+        }.getOrNull()
+        onDispose { runCatching { session?.release() } }
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -555,7 +587,16 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
         speed = 1f
         player.setPlaybackSpeed(1f)
         headers.value = requestHeadersFor(current)
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply {
+            clearOverrides()
+            if (preferredSubtitleLang.isBlank() || preferredSubtitleLang.equals("off", true)) {
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            } else {
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                setPreferredTextLanguage(preferredSubtitleLang)
+                setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED)
+            }
+        }.build()
         val start = if (live) 0L else repo.store.position(favoriteKey(playlist, current))
         player.setMediaItem(buildItem(current), start)
         player.prepare()
@@ -679,10 +720,10 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
             .setOverrideForType(androidx.media3.common.TrackSelectionOverride(match.first.mediaTrackGroup, match.second)).build()
         selectDownloadedLabel = null
     }
-    val subtitleSearch = remember(index) {
+    val subtitleSearch = remember(index, preferredSubtitleLang) {
         if (!OpenSubtitles.enabled || live) null else object : SubtitleSearch {
             override suspend fun search(): List<SubtitleHit> {
-                val langs = listOf(cfg.subtitleLanguage.lowercase(), "en").filter { it.length in 2..3 && it != "off" }.distinct().ifEmpty { listOf("en") }
+                val langs = listOf(preferredSubtitleLang.lowercase(), "tr", "en").filter { it.length in 2..3 && it != "off" }.distinct().ifEmpty { listOf("en") }
                 // Exact match by TMDB id (episodes: show id + season + episode); title search only as a fallback.
                 val id = runCatching {
                     val series = current.seriesId
@@ -712,6 +753,10 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
                         .build(),
                 )
                 selectDownloadedLabel = "OpenSubtitles · ${hit.language.uppercase()}"
+                normalizeLanguage(hit.language)?.let { lang ->
+                    preferredSubtitleLang = lang
+                    repo.scope.launch { repo.settings.set(Setting.PreferredSubtitleLanguage, lang) }
+                }
                 val pos = player.currentPosition
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
@@ -723,21 +768,21 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
         }
     }
 
-    // Gömülü altyazıda tercih edilen dil (varsayılan Türkçe) yoksa OpenSubtitles'tan en çok indirilen
-    // eşleşmeyi bir kez otomatik getir. Elle seçim yapıldıysa (subtitleAuto=false) dokunma.
+    // Gömülü altyazıda tercih edilen dil yoksa OpenSubtitles'tan en çok indirilen eşleşmeyi bir kez
+    // otomatik getir. Kullanıcı altyazıyı kapattıysa veya elle seçim yaptıysa dokunma.
     var autoSubTried by remember(current.id) { mutableStateOf(false) }
-    LaunchedEffect(tracks, current.id, languageResolved) {
-        val pref = normalizeLanguage(cfg.subtitleLanguage) ?: return@LaunchedEffect
+    LaunchedEffect(tracks, current.id, languageResolved, preferredSubtitleLang) {
+        val pref = normalizeLanguage(preferredSubtitleLang) ?: return@LaunchedEffect
         val search = subtitleSearch ?: return@LaunchedEffect
         if (live || autoSubTried || !subtitleAuto || tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) return@LaunchedEffect
         // Let the original-audio pick settle first: the stream may start on its Turkish dub.
         if (cfg.audioLanguage == dev.iptv.player.data.ORIGINAL_AUDIO && !languageResolved) return@LaunchedEffect
         val hasPref = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-            .any { g -> (0 until g.length).any { normalizeLanguage(g.getTrackFormat(it).language) == pref } }
+            .any { g -> (0 until g.length).any { inferTrackLanguage(g.getTrackFormat(it).language, g.getTrackFormat(it).label) == pref } }
         if (hasPref) return@LaunchedEffect
         // Audio already in that language (a Turkish production): subtitles would only repeat the dialogue.
         val audioInPref = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-            .any { g -> (0 until g.length).any { g.isTrackSelected(it) && normalizeLanguage(g.getTrackFormat(it).language) == pref } }
+            .any { g -> (0 until g.length).any { g.isTrackSelected(it) && inferTrackLanguage(g.getTrackFormat(it).language, g.getTrackFormat(it).label) == pref } }
         if (audioInPref) return@LaunchedEffect
         autoSubTried = true
         val hit = runCatching { search.search() }.getOrNull()
@@ -1034,7 +1079,7 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
                 audio = trackOptions(context, tracks, trackParams, C.TRACK_TYPE_AUDIO, null),
                 onAudio = { audioAuto = false; player.selectTrack(C.TRACK_TYPE_AUDIO, it) },
                 subtitles = trackOptions(context, tracks, trackParams, C.TRACK_TYPE_TEXT, context.getString(R.string.play_off)),
-                onSubtitle = { subtitleAuto = false; player.selectTrack(C.TRACK_TYPE_TEXT, it) },
+                onSubtitle = ::selectSubtitleAndRemember,
                 quality = trackOptions(context, tracks, trackParams, C.TRACK_TYPE_VIDEO, null),
                 onQuality = { player.selectTrack(C.TRACK_TYPE_VIDEO, it) },
                 subtitleStyle = SubtitleStyle.fromKey(subtitleStyleKey),
@@ -1064,7 +1109,7 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
                 audio = trackOptions(context, tracks, trackParams, C.TRACK_TYPE_AUDIO, null),
                 onAudio = { audioAuto = false; player.selectTrack(C.TRACK_TYPE_AUDIO, it) },
                 subtitles = trackOptions(context, tracks, trackParams, C.TRACK_TYPE_TEXT, context.getString(R.string.play_off)),
-                onSubtitle = { subtitleAuto = false; player.selectTrack(C.TRACK_TYPE_TEXT, it) },
+                onSubtitle = ::selectSubtitleAndRemember,
                 style = SubtitleStyle.fromKey(subtitleStyleKey),
                 onStyle = { style ->
                     subtitleStyleKey = style.key

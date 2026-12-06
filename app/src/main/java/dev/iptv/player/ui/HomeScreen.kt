@@ -193,12 +193,28 @@ fun HomeScreen(
     val hasPin by repo.settings.flow(Setting.ParentalPin).collectAsState(initial = "")
     var target by remember { mutableStateOf<ActionTarget?>(null) }
     var pendingUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var screenResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            screenResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val actions = HomeActions(
         favorites = favorites,
-        restore = FocusRestore(restoreId, initialFocus) {
-            restoreId = null
-            initialFocus = false
+        restore = if (screenResumed) {
+            FocusRestore(restoreId, initialFocus) {
+                restoreId = null
+                initialFocus = false
+            }
+        } else {
+            // Never consume restoreId while NavHost is running an outgoing exitTransition to Movie/Series/Player.
+            FocusRestore(null, false) {}
         },
         open = { items, index ->
             val s = items[index]

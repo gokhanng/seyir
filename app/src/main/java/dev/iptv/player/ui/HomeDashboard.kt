@@ -64,6 +64,8 @@ private class HomeData(val contents: Map<ContentType, Content>)
 
 private class Featured(val stream: Stream, val resuming: Boolean)
 
+private val homeRowsCache = java.util.concurrent.ConcurrentHashMap<String, List<MediaRow>>()
+
 /** Landing page: a static hero plus continue watching, recent / favourite channels and the newest titles. */
 @Composable
 fun HomeSection(repo: Repository, playlist: Playlist, actions: HomeActions, focusTrigger: Int = 0) {
@@ -78,9 +80,13 @@ fun HomeSection(repo: Repository, playlist: Playlist, actions: HomeActions, focu
         androidx.work.WorkInfo.State.FAILED -> uiContext.getString(R.string.ux_refresh_failed)
         else -> null
     }
+    val initialHome = remember(playlist.id, refreshTick) {
+        val cached = ContentType.entries.mapNotNull { t -> repo.cachedContent(playlist, t)?.let { t to it } }.toMap()
+        if (cached.size == ContentType.entries.size) Load.Ok(HomeData(cached)) else Load.Loading
+    }
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
-    val state by produceState<Load<HomeData>>(Load.Loading, playlist.id, refreshTick) {
+    val state by produceState<Load<HomeData>>(initialHome, playlist.id, refreshTick) {
         value = loadCatching {
             suspend fun items(type: ContentType) = runCatching { repo.content(playlist, type) }
             val results = ContentType.entries.associateWith { items(it) }
@@ -91,9 +97,10 @@ fun HomeSection(repo: Repository, playlist: Playlist, actions: HomeActions, focu
     }
     // null until the first read: building rows from an empty history first and reshuffling them a moment later
     // dropped the focus that was being restored after returning from a detail page.
-    val historyOrNull by repo.history.entries.collectAsState(initial = null)
+    val historyOrNull by repo.history.entries.collectAsState(initial = repo.history.cachedEntries())
 
     val history = historyOrNull
+    val profileId by dev.iptv.player.data.ProfileStore.activeIdFlow.collectAsState()
     var shownHero by remember { mutableStateOf<Featured?>(null) }
     Box(Modifier.fillMaxSize()) {
     shownHero?.let { HomeBackdrop(repo, playlist, it) }
@@ -106,9 +113,15 @@ fun HomeSection(repo: Repository, playlist: Playlist, actions: HomeActions, focu
             is Load.Err -> ErrorState(s.message)
             is Load.Ok -> {
                 val data = s.value
+                val homeKey = "$profileId|${playlist.id}"
                 // Built off the main thread: it scans every movie, series and channel of the playlist.
-                val rows = rememberBackground(uiContext, data, history, actions.favorites, actions.watchLater, actions.rules) {
-                    buildHomeRows(uiContext, playlist, data, history.orEmpty().filter { it.playlistId == playlist.id }, actions.favorites, actions.watchLater, actions.rules)
+                val rows = rememberBackground(
+                    uiContext, data, history, actions.favorites, actions.watchLater, actions.rules,
+                    initial = remember(homeKey) { homeRowsCache[homeKey] },
+                ) {
+                    buildHomeRows(uiContext, playlist, data, history.orEmpty().filter { it.playlistId == playlist.id }, actions.favorites, actions.watchLater, actions.rules).also {
+                        homeRowsCache[homeKey] = it
+                    }
                 }
                 if (rows == null) {
                     LoadingState()

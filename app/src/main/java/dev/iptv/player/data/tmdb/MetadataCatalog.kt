@@ -37,9 +37,24 @@ class MetadataCatalog(context: Context) {
         val key = MetadataCatalogKey(playlistId, type.name)
         val decoded = decodedCache.getOrPut(key) { ConcurrentHashMap() }
         return dao.observeReady(playlistId, type.name).conflate().map { rows ->
+            val prev = snapshots[key]
             val ids = rows.mapTo(HashSet()) { it.id }
-            decoded.keys.retainAll(ids)
-            rows.mapNotNull { row ->
+            val removed = decoded.keys.retainAll(ids)
+            var changed = removed || prev == null || prev.size != rows.count { it.info != null }
+            val result = if (!changed && prev != null) {
+                // Verify no row's raw JSON changed; avoids rebuilding the map and re-sorting 20k VOD items on back-nav.
+                for (row in rows) {
+                    val raw = row.info ?: continue
+                    if (decoded[row.id]?.first != raw) {
+                        changed = true
+                        break
+                    }
+                }
+                if (!changed) prev else null
+            } else {
+                null
+            }
+            result ?: rows.mapNotNull { row ->
                 val raw = row.info ?: return@mapNotNull null
                 val cached = decoded[row.id]
                 val info = if (cached?.first == raw) cached.second else runCatching { json.decodeFromString<TmdbInfo>(raw) }.getOrNull()

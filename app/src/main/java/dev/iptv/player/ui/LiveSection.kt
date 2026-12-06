@@ -17,11 +17,15 @@ import androidx.compose.ui.focus.focusProperties
 import dev.iptv.player.data.BrowseChoice
 import dev.iptv.player.data.LiveSort
 import dev.iptv.player.data.ProfileStore
+import dev.iptv.player.data.Setting
 import dev.iptv.player.data.browseChoice
 import dev.iptv.player.data.browseKey
+import dev.iptv.player.data.cachedBrowseChoice
+import dev.iptv.player.data.cachedLiveSort
 import dev.iptv.player.data.recentStreams
 import dev.iptv.player.data.saveBrowseChoice
 import dev.iptv.player.data.saveBrowseChoiceAsync
+import dev.iptv.player.data.saveLiveSortAsync
 import dev.iptv.player.data.sortChannels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -101,9 +105,14 @@ private const val PREVIEW_DEBOUNCE_MS = 650L
 fun LiveSection(repo: Repository, playlist: Playlist, actions: HomeActions, onSearch: () -> Unit = {}, onRecordings: () -> Unit = {}, focusTrigger: Int = 0) {
     val profileId by ProfileStore.activeIdFlow.collectAsState()
     val choiceKey = remember(profileId, playlist.id) { browseKey(profileId, playlist.id, ContentType.LIVE) }
+    val initialLoad = remember(playlist.id, choiceKey) {
+        val cached = repo.cachedContent(playlist, ContentType.LIVE) ?: return@remember Load.Loading
+        val choice = cachedBrowseChoice(choiceKey) ?: return@remember Load.Loading
+        Load.Ok(cached to choice)
+    }
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
-    val state by produceState<Load<Pair<Content, BrowseChoice>>>(Load.Loading, playlist.id, choiceKey) {
+    val state by produceState<Load<Pair<Content, BrowseChoice>>>(initialLoad, playlist.id, choiceKey) {
         value = loadCatching { repo.content(playlist, ContentType.LIVE) to repo.settings.browseChoice(choiceKey) }
     }
     when (val s = state) {
@@ -128,18 +137,21 @@ private fun LiveBrowser(
 ) {
     val uiContext = LocalContext.current
     val loadedCategory = initialChoice.category.ifEmpty { ALL }
-    val loadedSort = LiveSort.entries.firstOrNull { it.name == initialChoice.sort } ?: LiveSort.DEFAULT
+    val loadedSort = cachedLiveSort()
+        ?: LiveSort.entries.firstOrNull { it.name == initialChoice.sort }
+        ?: LiveSort.DEFAULT
+    val storedSortName by repo.settings.flow(Setting.LiveSortOrder).collectAsState(initial = loadedSort.name)
+    val sort = LiveSort.entries.firstOrNull { it.name == storedSortName } ?: loadedSort
     var selected by rememberSaveable(choiceKey, loadedCategory) { mutableStateOf(loadedCategory) }
-    var sort by rememberSaveable(choiceKey, loadedSort) { mutableStateOf(loadedSort) }
-    var lastSaved by remember(choiceKey, loadedCategory, loadedSort) { mutableStateOf(BrowseChoice(loadedCategory, loadedSort.name)) }
+    var lastSavedCategory by remember(choiceKey, loadedCategory) { mutableStateOf(loadedCategory) }
     LaunchedEffect(choiceKey, selected, sort) {
-        if (selected != lastSaved.category || sort.name != lastSaved.sort) {
-            lastSaved = BrowseChoice(selected, sort.name)
+        if (selected != lastSavedCategory) {
+            lastSavedCategory = selected
             repo.settings.saveBrowseChoice(choiceKey, selected, sort.name)
         }
     }
     val rules = actions.rules
-    val history by repo.history.entries.collectAsState(initial = emptyList())
+    val history by repo.history.entries.collectAsState(initial = repo.history.cachedEntries().orEmpty())
     // Hidden channels/categories and adult names are removed; locked categories stay listed (with a lock).
     val base = remember(content, rules.hiddenChannels, rules.hiddenCategories, rules.hideAdult) {
         rules.filterBase(playlist, ContentType.LIVE, content)
@@ -316,7 +328,7 @@ private fun LiveBrowser(
                     LiveSort.entries.map { it to liveSortLabel(uiContext, it) },
                     sort,
                     {
-                        sort = it
+                        repo.settings.saveLiveSortAsync(it)
                         repo.settings.saveBrowseChoiceAsync(choiceKey, selected, it.name)
                     },
                     Modifier.focusRequester(sortFocus).focusProperties {

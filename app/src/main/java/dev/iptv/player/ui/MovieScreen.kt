@@ -43,11 +43,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,7 +74,7 @@ import dev.iptv.player.data.movieDetails
 import kotlinx.coroutines.launch
 import java.io.IOException
 
-private class MovieData(val stream: Stream, val similar: List<Stream>, val resumeMs: Long)
+private class MovieData(val stream: Stream, val similar: List<Stream>, val resumeMs: Long, val info: VodInfo?)
 
 @Composable
 fun MovieScreen(
@@ -83,15 +85,42 @@ fun MovieScreen(
     onMovie: (Stream) -> Unit,
 ) {
     val uiContext = LocalContext.current
+    val initialLoad = remember(playlist.id, movieId) {
+        val items = repo.cachedContent(playlist, ContentType.MOVIE)?.items ?: return@remember Load.Loading
+        val stream = items.firstOrNull { it.id == movieId } ?: return@remember Load.Loading
+        val cachedInfo = repo.cachedMovieDetails(playlist.id, movieId) ?: return@remember Load.Loading
+        val similar = items.filter { it.categoryId == stream.categoryId && it.id != stream.id }.take(30)
+        Load.Ok(MovieData(stream, similar, 0L, cachedInfo))
+    }
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
-    val state by produceState<Load<MovieData>>(Load.Loading, playlist.id, movieId) {
+    val state by produceState<Load<MovieData>>(initialLoad, playlist.id, movieId) {
         value = loadCatching {
             val items = repo.content(playlist, ContentType.MOVIE).items
             val stream = items.firstOrNull { it.id == movieId } ?: throw IOException(uiContext.getString(R.string.ui_no_movie))
             val similar = items.filter { it.categoryId == stream.categoryId && it.id != stream.id }.take(30)
             val resume = repo.store.position(favoriteKey(playlist, stream))
-            MovieData(stream, similar, if (resume >= dev.iptv.player.data.HistoryEntry.MIN_RESUME_MS) resume else 0L)
+            val resumeMs = if (resume >= dev.iptv.player.data.HistoryEntry.MIN_RESUME_MS) resume else 0L
+            val info = repo.cachedMovieDetails(playlist.id, stream.id)
+                ?: kotlinx.coroutines.withTimeoutOrNull(3_000L) { runCatching { repo.movieDetails(playlist, stream) }.getOrNull() }
+                ?: repo.metadata.cached(playlist.id, ContentType.MOVIE)?.get(stream.id)?.let { t ->
+                    VodInfo(
+                        plot = t.plot ?: stream.plot,
+                        backdrop = t.backdrop ?: stream.backdrop,
+                        genre = t.genre ?: stream.genre,
+                        duration = null,
+                        year = t.year ?: stream.year,
+                        rating = t.rating ?: stream.rating,
+                        cast = t.cast,
+                        director = t.director,
+                        poster = t.poster ?: stream.logo,
+                        fromTmdb = true,
+                        plotLanguage = t.plotLanguage,
+                        tmdbId = t.tmdbId.takeIf { it > 0 } ?: stream.tmdbId,
+                        logo = t.logo,
+                    )
+                }
+            MovieData(stream, similar, resumeMs, info)
         }
     }
     when (val s = state) {
@@ -121,11 +150,20 @@ private fun MovieDetail(
     val progress by repo.history.entries.collectAsState(initial = emptyList())
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
-    val info by produceState<VodInfo?>(null, stream.id) { value = runCatching { repo.movieDetails(playlist, stream) }.getOrNull() }
+    val info by produceState<VodInfo?>(data.info, stream.id, data.info) {
+        if (data.info == null || (!data.info.fromTmdb && data.info.cast == null)) {
+            runCatching { repo.movieDetails(playlist, stream) }.getOrNull()?.let { value = it }
+        }
+    }
     val primary = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { primary.requestFocus() }
+    var primaryFocused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(stream.id) {
+        primaryFocused = false
+        for (attempt in 0 until 15) {
+            withFrameNanos { }
+            if (primaryFocused) break
+            runCatching { primary.requestFocus() }
+        }
     }
 
     val image = info?.backdrop ?: stream.backdrop ?: info?.poster ?: stream.logo
@@ -175,10 +213,16 @@ private fun MovieDetail(
                         Icons.Rounded.PlayArrow,
                         primary = true,
                         onClick = { onPlay(listOf(stream), 0) },
-                        modifier = Modifier.focusRequester(primary),
+                        modifier = Modifier.focusRequester(primary).onFocusChanged { if (it.isFocused || it.hasFocus) primaryFocused = true },
                     )
                 } else {
-                    ActionButton(uiContext.getString(R.string.ui_play), Icons.Rounded.PlayArrow, primary = true, onClick = { onPlay(listOf(stream), 0) }, modifier = Modifier.focusRequester(primary))
+                    ActionButton(
+                        uiContext.getString(R.string.ui_play),
+                        Icons.Rounded.PlayArrow,
+                        primary = true,
+                        onClick = { onPlay(listOf(stream), 0) },
+                        modifier = Modifier.focusRequester(primary).onFocusChanged { if (it.isFocused || it.hasFocus) primaryFocused = true },
+                    )
                 }
                 if (data.resumeMs > 0) {
                     ActionButton(uiContext.getString(R.string.ui_restart), Icons.Rounded.Replay) {

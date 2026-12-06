@@ -3,6 +3,10 @@ package dev.iptv.player
 import android.app.Application
 import android.content.Context
 import android.util.AtomicFile
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import dev.iptv.player.data.Playlist
 import dev.iptv.player.data.QueueCodec
 import dev.iptv.player.data.RefreshWorker
@@ -18,9 +22,26 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
-class App : Application() {
+class App : Application(), ImageLoaderFactory {
     val releasePrefs by lazy { dev.iptv.player.data.ReleasePrefs(this) }
     val repository by lazy { Repository(this) }
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .memoryCache {
+            MemoryCache.Builder(this)
+                .maxSizePercent(0.15)
+                .build()
+        }
+        .diskCache {
+            DiskCache.Builder()
+                .directory(cacheDir.resolve("image_cache"))
+                .maxSizeBytes(128L * 1024 * 1024)
+                .build()
+        }
+        // RGB_565 halves RAM usage for opaque backdrops/posters on 1.8 GB Android TVs.
+        .allowRgb565(true)
+        .respectCacheHeaders(false)
+        .build()
 
     override fun onCreate() {
         super.onCreate()

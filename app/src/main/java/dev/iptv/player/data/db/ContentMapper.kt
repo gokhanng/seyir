@@ -46,6 +46,7 @@ class ContentMapper(private val source: PlaylistSource, private val codec: Codec
         catchupSource = stream.catchupSource?.let(codec::encrypt),
         ord = ord,
         tmdbId = stream.tmdbId,
+        added = stream.added,
     )
 
     /** Throws if an encrypted field cannot be decrypted (key lost); callers treat that as a cache miss. */
@@ -67,6 +68,7 @@ class ContentMapper(private val source: PlaylistSource, private val codec: Codec
         catchupDays = entity.catchupDays,
         catchupSource = entity.catchupSource?.let(codec::decrypt),
         tmdbId = entity.tmdbId,
+        added = entity.added,
     )
 
     private fun sealUrl(url: String): String = when {

@@ -74,6 +74,9 @@ class Repository(context: Context) {
     private val refreshing = ConcurrentHashMap.newKeySet<String>()
     private val forceFresh = ConcurrentHashMap.newKeySet<String>()
 
+    /** Synchronous in-memory catalog read so returning from detail screens never flashes Load.Loading. */
+    fun cachedContent(playlist: Playlist, type: ContentType): Content? = memory[key(playlist, type)]?.content
+
     init {
         // Move any plain-text credentials from older versions into encrypted form.
         scope.launch { runCatching { store.migrateCredentials() } }
@@ -133,19 +136,63 @@ class Repository(context: Context) {
         }
     }
 
+    private class CachedSeries(val info: SeriesInfo, val fetchedAt: Long)
+
+    private val seriesInfoCache = android.util.LruCache<String, CachedSeries>(60)
+    private val movieDetailsCache = android.util.LruCache<String, VodInfo>(160)
+    private val seriesDetailsCache = android.util.LruCache<String, CachedSeries>(60)
+    private val vodInfoCache = android.util.LruCache<String, VodInfo>(160)
+    private val vodInfoMissing = ConcurrentHashMap.newKeySet<String>()
+    internal val detailCacheDir by lazy { java.io.File(appContext.filesDir, "movie-details-v1").apply { mkdirs() } }
+    internal val detailJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    fun cachedMovieDetails(playlistId: String, streamId: String): VodInfo? =
+        movieDetailsCache.get("$playlistId|$streamId")
+
+    fun cachedSeriesDetails(playlistId: String, seriesId: String): SeriesInfo? {
+        val hit = seriesDetailsCache.get("$playlistId|$seriesId") ?: return null
+        return hit.info.takeIf { System.currentTimeMillis() - hit.fetchedAt < SERIES_CACHE_TTL_MS }
+    }
+
     suspend fun seriesInfo(playlist: Playlist, seriesId: String): SeriesInfo {
         val source = playlist.source as? PlaylistSource.Xtream
             ?: throw providerMessage(R.string.data_series_unsupported)
-        return fromXtream(source) { it.seriesInfo(seriesId) }
+        val key = "${playlist.id}|$seriesId"
+        seriesInfoCache.get(key)?.takeIf { System.currentTimeMillis() - it.fetchedAt < SERIES_CACHE_TTL_MS }?.let { return it.info }
+        return fromXtream(source) { it.seriesInfo(seriesId) }.also {
+            seriesInfoCache.put(key, CachedSeries(it, System.currentTimeMillis()))
+        }
     }
-
-    private val vodInfoCache = HashMap<String, VodInfo?>()
 
     suspend fun vodInfo(playlist: Playlist, stream: Stream): VodInfo? {
         val source = playlist.source as? PlaylistSource.Xtream ?: return null
         val key = "${playlist.id}|${stream.id}"
-        if (key in vodInfoCache) return vodInfoCache[key]
-        return fromXtream(source) { it.vodInfo(stream.id) }.also { vodInfoCache[key] = it }
+        vodInfoCache.get(key)?.let { return it }
+        if (key in vodInfoMissing) return null
+        return fromXtream(source) { it.vodInfo(stream.id) }.also {
+            if (it != null) vodInfoCache.put(key, it) else vodInfoMissing += key
+        }
+    }
+
+    internal fun putMovieDetails(playlistId: String, streamId: String, info: VodInfo) {
+        movieDetailsCache.put("$playlistId|$streamId", info)
+    }
+
+    internal fun putSeriesDetails(playlistId: String, seriesId: String, info: SeriesInfo) {
+        seriesDetailsCache.put("$playlistId|$seriesId", CachedSeries(info, System.currentTimeMillis()))
+    }
+
+    internal fun clearDetailCaches(playlistId: String) {
+        val prefix = "$playlistId|"
+        vodInfoCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { vodInfoCache.remove(it) }
+        vodInfoMissing.removeAll { it.startsWith(prefix) }
+        movieDetailsCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { movieDetailsCache.remove(it) }
+        seriesInfoCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { seriesInfoCache.remove(it) }
+        seriesDetailsCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { seriesDetailsCache.remove(it) }
+    }
+
+    companion object {
+        private const val SERIES_CACHE_TTL_MS = 6 * 3_600_000L
     }
 
     suspend fun shortEpg(playlist: Playlist, stream: Stream): List<EpgEntry> {
@@ -178,12 +225,13 @@ class Repository(context: Context) {
             memory.remove(key)
             forceFresh += key
         }
-        vodInfoCache.keys.removeAll { it.startsWith("$playlistId|") }
+        clearDetailCaches(playlistId)
     }
 
     /** Deletes the playlist and everything cached for it. */
     suspend fun removePlaylist(playlistId: String) {
         MetadataWorker.cancel(appContext, playlistId)
+        clearDetailCaches(playlistId)
         store.remove(playlistId)
         runCatching { history.removePlaylist(playlistId) }
         ContentType.entries.forEach {
@@ -345,6 +393,14 @@ class Repository(context: Context) {
  * filled from TMDB. Never null so M3U playlists still get a page.
  */
 suspend fun Repository.movieDetails(playlist: Playlist, stream: Stream): VodInfo {
+    cachedMovieDetails(playlist.id, stream.id)?.let { return it }
+    val diskFile = java.io.File(detailCacheDir, "${playlist.id.hashCode()}_${stream.id}.json")
+    withContext(Dispatchers.IO) {
+        if (diskFile.exists()) runCatching { detailJson.decodeFromString(VodInfo.serializer(), diskFile.readText()) }.getOrNull() else null
+    }?.let {
+        putMovieDetails(playlist.id, stream.id, it)
+        return it
+    }
     val panel = runCatching { vodInfo(playlist, stream) }.getOrNull()
     val playedSecs = runCatching {
         history.entries.first().firstOrNull {
@@ -387,27 +443,37 @@ suspend fun Repository.movieDetails(playlist: Playlist, stream: Stream): VodInfo
             )
         }
     }
+    putMovieDetails(playlist.id, stream.id, info)
+    withContext(Dispatchers.IO) {
+        runCatching { diskFile.writeText(detailJson.encodeToString(VodInfo.serializer(), info)) }
+    }
     return info
 }
 
 /** Series info with missing plot / cover / backdrop filled from TMDB. */
 suspend fun Repository.seriesDetails(playlist: Playlist, seriesId: String): SeriesInfo {
+    cachedSeriesDetails(playlist.id, seriesId)?.let { return it }
     val info = seriesInfo(playlist, seriesId)
     val listTmdbId = runCatching { content(playlist, ContentType.SERIES).items.firstOrNull { it.id == seriesId }?.tmdbId }.getOrNull()
     val providerTmdbId = info.tmdbId ?: listTmdbId
     val t = tmdb.details(info.name, ContentType.SERIES, info.year, tmdbId = providerTmdbId)
-        ?: return info.copy(tmdbId = providerTmdbId)
-    return info.copy(
-        plot = t.plot ?: info.plot,
-        plotLanguage = if (t.plot != null) t.plotLanguage else info.plotLanguage,
-        backdrop = info.backdrop ?: t.backdrop,
-        cover = info.cover ?: t.poster,
-        year = t.year ?: info.year,
-        rating = t.rating ?: info.rating,
-        genre = t.genre ?: info.genre,
-        cast = t.cast ?: info.cast,
-        director = t.director ?: info.director,
-        tmdbId = t.tmdbId.takeIf { it > 0 } ?: providerTmdbId,
-        logo = t.logo ?: info.logo,
-    )
+    val merged = if (t == null) {
+        info.copy(tmdbId = providerTmdbId)
+    } else {
+        info.copy(
+            plot = t.plot ?: info.plot,
+            plotLanguage = if (t.plot != null) t.plotLanguage else info.plotLanguage,
+            backdrop = info.backdrop ?: t.backdrop,
+            cover = info.cover ?: t.poster,
+            year = t.year ?: info.year,
+            rating = t.rating ?: info.rating,
+            genre = t.genre ?: info.genre,
+            cast = t.cast ?: info.cast,
+            director = t.director ?: info.director,
+            tmdbId = t.tmdbId.takeIf { it > 0 } ?: providerTmdbId,
+            logo = t.logo ?: info.logo,
+        )
+    }
+    putSeriesDetails(playlist.id, seriesId, merged)
+    return merged
 }

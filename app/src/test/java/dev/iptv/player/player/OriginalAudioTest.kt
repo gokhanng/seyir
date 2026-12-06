@@ -43,6 +43,21 @@ class OriginalAudioTest {
     }
 
     @Test
+    fun detailedSubtitlePickPrefersCleanOverSdhAndForcedAndReadsLabel() {
+        val tracks = listOf(
+            SubtitleCandidate(language = "tr", label = "Turkish Forced", forced = true, sdh = false),
+            SubtitleCandidate(language = "tr", label = "Turkish SDH", forced = false, sdh = true),
+            SubtitleCandidate(language = "und", label = "Türkçe", forced = false, sdh = false),
+            SubtitleCandidate(language = "en", label = "English", forced = false, sdh = false),
+        )
+        assertEquals(2, subtitlePickDetailed(tracks, "tr"))
+        assertEquals(3, subtitlePickDetailed(tracks, "en"))
+        assertNull(subtitlePickDetailed(tracks, ""))
+        assertEquals("tr", inferTrackLanguage("und", "Turkish Full"))
+        assertEquals("en", inferTrackLanguage(null, "İngilizce"))
+    }
+
+    @Test
     fun unknownOriginalKeepsStreamDefault() {
         // Real-TV regression: a Turkish documentary unknown to TMDB must not switch to its English dub.
         assertNull(originalAudioPick(listOf("tr", "en"), null))

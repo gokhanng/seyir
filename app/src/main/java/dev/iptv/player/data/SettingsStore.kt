@@ -72,6 +72,10 @@ sealed class Setting<T>(val key: Preferences.Key<T>, val default: T) {
     data object VodListView : Setting<Boolean>(booleanPreferencesKey("vod_list_view"), false)
     /** Xtream live stream container format: "ts" (MPEG-TS, default) or "m3u8" (HLS). */
     data object LiveStreamFormat : Setting<String>(stringPreferencesKey("live_stream_format"), "ts")
+    /** Last selected Movies/Series sort order (VodSort.name), shared across VOD sections and persisted across restarts. */
+    data object VodSortOrder : Setting<String>(stringPreferencesKey("vod_sort_order"), "DEFAULT")
+    /** Last selected Live TV sort order (LiveSort.name), persisted across restarts. */
+    data object LiveSortOrder : Setting<String>(stringPreferencesKey("live_sort_order"), "DEFAULT")
 }
 
 class SettingsStore(context: Context) {

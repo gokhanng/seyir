@@ -90,10 +90,15 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun SeriesScreen(repo: Repository, playlist: Playlist, seriesId: String, onPlay: (List<Stream>, Int) -> Unit) {
+    val initialLoad = remember(playlist.id, seriesId) {
+        repo.cachedSeriesDetails(playlist.id, seriesId)?.let { Load.Ok(it) } ?: Load.Loading
+    }
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
-    val state by produceState<Load<SeriesInfo>>(Load.Loading, seriesId) {
-        value = loadCatching { repo.seriesDetails(playlist, seriesId) }
+    val state by produceState<Load<SeriesInfo>>(initialLoad, playlist.id, seriesId) {
+        if (value !is Load.Ok) {
+            value = loadCatching { repo.seriesDetails(playlist, seriesId) }
+        }
     }
     when (val s = state) {
         Load.Loading -> LoadingState()
@@ -131,7 +136,7 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
     val isFavorite = favKey in favorites
     val watchLater by repo.store.watchLater.collectAsState(initial = emptySet())
     val isLater = favKey in watchLater
-    val history by repo.history.entries.collectAsState(initial = emptyList())
+    val history by repo.history.entries.collectAsState(initial = repo.history.cachedEntries().orEmpty())
     val idBySeasonEp = remember(all) { all.associate { (it.season to it.episode) to it.id } }
     fun resolvedId(e: dev.iptv.player.data.HistoryEntry): String =
         if (all.any { it.id == e.id }) e.id else idBySeasonEp[e.season to e.episode] ?: e.id
@@ -164,9 +169,15 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
             season in seasonKeys && seasonState.layoutInfo.visibleItemsInfo.any { it.key == season }
         }
     }
-    LaunchedEffect(seasons.isEmpty()) {
-        withFrameNanos { }
-        runCatching { primary.requestFocus() }
+    var primaryFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(seriesId, seasons.isEmpty()) {
+        if (seasons.isEmpty()) return@LaunchedEffect
+        primaryFocused = false
+        for (attempt in 0 until 15) {
+            withFrameNanos { }
+            if (primaryFocused) break
+            runCatching { primary.requestFocus() }
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -232,7 +243,13 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
                         ContinueMode.NEXT -> uiContext.getString(R.string.ui_next_episode, episodeTag(uiContext, info, target.index))
                         ContinueMode.RESTART -> uiContext.getString(R.string.ui_restart_series)
                     }
-                    ActionButton(label, Icons.Rounded.PlayArrow, primary = true, onClick = { onPlay(all, target?.index ?: 0) }, modifier = Modifier.fillMaxWidth().focusRequester(primary))
+                    ActionButton(
+                        label,
+                        Icons.Rounded.PlayArrow,
+                        primary = true,
+                        onClick = { onPlay(all, target?.index ?: 0) },
+                        modifier = Modifier.fillMaxWidth().focusRequester(primary).onFocusChanged { if (it.isFocused || it.hasFocus) primaryFocused = true },
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
                 ActionButton(
@@ -297,18 +314,27 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
                     }
                 }
                 // Right: episodes of the selected season, enriched with TMDB episode stills/titles/runtimes.
+                val initialTmdbEpisodes = remember(info.tmdbId, season) {
+                    repo.tmdb.cachedSeasonEpisodes(info.tmdbId, season).orEmpty()
+                }
                 @android.annotation.SuppressLint("ProduceStateDoesNotAssignValue") // lint misses the assignment below
-                val tmdbEpisodes by produceState(emptyMap<Int, TmdbEpisodeInfo>(), info.name, info.tmdbId, season) {
-                    value = emptyMap()
-                    if (repo.tmdb.available()) {
-                        value = runCatching {
-                            // The TMDB match was made with the provider's title, which can differ from the shown (TMDB) name.
-                            val item = repo.content(playlist, ContentType.SERIES).items.firstOrNull { it.id == seriesId }
-                            val providerTitle = item?.name ?: info.name
-                            repo.tmdb.seasonEpisodes(providerTitle, info.year, season, tmdbId = info.tmdbId ?: item?.tmdbId)
-                        }.getOrDefault(emptyMap())
+                val tmdbEpisodes by produceState(initialTmdbEpisodes, info.name, info.tmdbId, season) {
+                    val cached = repo.tmdb.cachedSeasonEpisodes(info.tmdbId, season)
+                    if (cached != null) {
+                        value = cached
+                    } else {
+                        value = emptyMap()
+                        if (repo.tmdb.available()) {
+                            value = runCatching {
+                                // The TMDB match was made with the provider's title, which can differ from the shown (TMDB) name.
+                                val item = repo.content(playlist, ContentType.SERIES).items.firstOrNull { it.id == seriesId }
+                                val providerTitle = item?.name ?: info.name
+                                repo.tmdb.seasonEpisodes(providerTitle, info.year, season, tmdbId = info.tmdbId ?: item?.tmdbId)
+                            }.getOrDefault(emptyMap())
+                        }
                     }
                 }
+                val allIndexById = remember(all) { all.withIndex().associate { it.value.id to it.index } }
                 LazyColumn(
                     Modifier
                         .weight(1f)
@@ -340,7 +366,7 @@ private fun SeriesDetail(repo: Repository, playlist: Playlist, seriesId: String,
                         val stillUrl = tmdbEp?.still ?: ep?.still ?: info.backdrop
                         val durationLabel = tmdbEp?.runtimeMins?.let { uiContext.getString(R.string.ui_duration_minutes, it) }
                             ?: ep?.duration?.takeIf { it.isNotBlank() && it != "0" && it != "00:00:00" }
-                        val allIndex = all.indexOfFirst { it.id == e.id }.coerceAtLeast(0)
+                        val allIndex = allIndexById[e.id] ?: 0
                         EpisodeRow(
                             number = epNumber,
                             title = epTitle,

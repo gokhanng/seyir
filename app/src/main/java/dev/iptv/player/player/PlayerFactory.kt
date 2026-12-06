@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.ui.PlayerView
 import dev.iptv.player.R
 import dev.iptv.player.data.Setting
@@ -91,15 +92,22 @@ fun buildPlayer(context: Context, cfg: PlayerConfig, headers: RequestHeaders): E
     }
 
     // PREFER: the FFmpeg extension (AC3/E-AC3/DTS...) is tried before platform decoders when it is on the classpath.
+    // Synchronous MediaCodec queueing avoids native SIGABRT in JMediaCodec::handleCallback on Android 12 Realtek TV SoCs.
     val renderers = DefaultRenderersFactory(context)
+        .forceDisableMediaCodecAsynchronousQueueing()
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         .setEnableDecoderFallback(true)
 
-    val bufferMs = cfg.bufferSeconds.coerceIn(5, 120) * 1000
+    val minBufferMs = cfg.bufferSeconds.coerceIn(5, 60) * 1000
+    val maxBufferMs = maxOf(minBufferMs, 45_000)
     val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(bufferMs, bufferMs, minOf(2_500, bufferMs), minOf(5_000, bufferMs))
-        // Keep a minute behind the playhead so a short live pause (or small rewind) resumes from memory, see Timeshift.
-        .setBackBuffer(60_000, true)
+        .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
+        .setBufferDurationsMs(minBufferMs, maxBufferMs, minOf(2_000, minBufferMs), minOf(4_000, minBufferMs))
+        // 48 MB ceiling gives ~15-20s on heavy 4K HDR and full 45s on 1080p for fluctuating Wi-Fi without risking OOM under largeHeap.
+        .setTargetBufferBytes(48 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        // 10 s back-buffer supports short live pauses without retaining excessive 4K frames in heap.
+        .setBackBuffer(10_000, false)
         .build()
 
     return ExoPlayer.Builder(context, renderers)
