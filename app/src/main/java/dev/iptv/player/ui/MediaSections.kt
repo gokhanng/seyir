@@ -657,7 +657,10 @@ fun MediaRows(
     val restoreRow = restore.itemId?.let { id -> rows.indexOfFirst { r -> r.items.any { it.id == id } } } ?: -1
     val initialRow = if (restoreRow < 0 && restore.initial) 0 else -1
     var row0FocusTrigger by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { if (restoreRow >= 0) columnState.scrollToItem(restoreRow) }
+    LaunchedEffect(restore.itemId, restoreRow) {
+        if (restoreRow >= 0) columnState.scrollToItem(restoreRow)
+        else if (restore.itemId != null) restore.done()
+    }
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0 && rows.isNotEmpty()) {
             columnState.scrollToItem(0)
