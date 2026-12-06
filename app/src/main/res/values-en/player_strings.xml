@@ -128,4 +128,12 @@
     <string name="gesture_brightness">Brightness</string>
     <string name="gesture_volume">Volume</string>
     <string name="gesture_seconds">sec</string>
+    <!-- Listen in the background -->
+    <string name="bg_setting">Listen in the background</string>
+    <string name="bg_setting_hint">The sound keeps playing when the screen turns off or you switch apps. The picture stops to save data.</string>
+    <string name="bg_channel_name">Playback</string>
+    <string name="bg_listening">Playing in the background</string>
+    <string name="bg_play">Play</string>
+    <string name="bg_pause">Pause</string>
+    <string name="bg_close">Close</string>
 </resources>

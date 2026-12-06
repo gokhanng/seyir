@@ -23,6 +23,8 @@ sealed class Setting<T>(val key: Preferences.Key<T>, val default: T) {
     data object Clock24h : Setting<Boolean>(booleanPreferencesKey("clock_24h"), true)
     data object StartWithLastChannel : Setting<Boolean>(booleanPreferencesKey("start_last_channel"), false)
     /** Phone: downloads wait for an unmetered (Wi-Fi) connection. */
+    /** Phone: keep the sound playing when the app goes to the background or the screen turns off. */
+    data object BackgroundAudio : Setting<Boolean>(booleanPreferencesKey("background_audio"), true)
     data object DownloadWifiOnly : Setting<Boolean>(booleanPreferencesKey("download_wifi_only"), true)
     data object DefaultSection : Setting<String>(stringPreferencesKey("default_section"), "HOME")
     data object AutoRefreshHours : Setting<Int>(intPreferencesKey("auto_refresh_hours"), 24)

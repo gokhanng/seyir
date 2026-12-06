@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -569,18 +570,57 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
         val session = runCatching {
             MediaSession.Builder(context, player).setId("iptv-player-${System.identityHashCode(player)}").build()
         }.getOrNull()
-        onDispose { runCatching { session?.release() } }
+        BackgroundAudio.attach(player, session)
+        onDispose {
+            BackgroundAudio.detach(context, player)
+            runCatching { session?.release() }
+        }
     }
 
+    val backgroundSetting by remember { repo.settings.flow(Setting.BackgroundAudio) }.collectAsState(initial = false)
+    val backgroundEnabled by rememberUpdatedState(backgroundSetting)
+    val backgroundStarted = remember { BooleanArray(1) }
+    val audioOnly = remember { BooleanArray(1) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> { holdPause[0] = true; saveProgress(); player.pause() }
+                // Leaving the app / screen off with "listen in the background": the media service starts while the
+                // activity is still visible (Android forbids starting it later); the sound keeps playing.
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (backgroundEnabled && player.playWhenReady && !PipState.inPip.value && activity?.isInPictureInPictureMode != true) {
+                        backgroundStarted[0] = true
+                        BackgroundAudio.start(context)
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    saveProgress()
+                    if (backgroundStarted[0] && activity?.isInPictureInPictureMode != true) {
+                        // Audio only: no video decoding or video bandwidth while nobody looks.
+                        audioOnly[0] = true
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+                    } else {
+                        holdPause[0] = true
+                        player.pause()
+                    }
+                }
                 Lifecycle.Event.ON_START -> {
-                    player.play()
-                    // The play-state callback arrives asynchronously; keep ignoring it for a moment.
-                    scope.launch { delay(600); holdPause[0] = false; pausedAtMs = 0 }
+                    if (audioOnly[0]) {
+                        audioOnly[0] = false
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+                    } else {
+                        player.play()
+                        // The play-state callback arrives asynchronously; keep ignoring it for a moment.
+                        scope.launch { delay(600); holdPause[0] = false; pausedAtMs = 0 }
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (backgroundStarted[0]) {
+                        backgroundStarted[0] = false
+                        BackgroundAudio.stop(context)
+                    }
                 }
                 else -> Unit
             }
@@ -593,6 +633,7 @@ private fun PlayerContent(repo: Repository, cfg: PlayerConfig, onBack: () -> Uni
         // Every index change (zap, channel panel, number keys, next episode) lands here: keep the restorable queue current.
         PlayerQueue.index = index
         PlayerQueue.save(context)
+        BackgroundAudio.title = current.name
         error = null
         epg = emptyList()
         reconnectJob?.cancel()
