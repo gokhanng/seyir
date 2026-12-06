@@ -193,16 +193,31 @@ fun HomeScreen(
     val hasPin by repo.settings.flow(Setting.ParentalPin).collectAsState(initial = "")
     var target by remember { mutableStateOf<ActionTarget?>(null) }
     var pendingUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Non-saveable flag: prevents VodBrowser from consuming restoreId during the 150ms outgoing exitTransition,
+    // while resetting to false on frame 0 when HomeScreen re-enters after popBackStack (no 150ms blink to top bar).
+    var leavingForDetail by remember { mutableStateOf(false) }
+    val restoringContent = !leavingForDetail && restoreId != null
+    LaunchedEffect(restoringContent) {
+        if (restoringContent) {
+            kotlinx.coroutines.delay(1_200)
+            restoreId = null
+        }
+    }
 
     val actions = HomeActions(
         favorites = favorites,
-        restore = FocusRestore(restoreId, initialFocus) {
-            restoreId = null
-            initialFocus = false
+        restore = if (!leavingForDetail) {
+            FocusRestore(restoreId, initialFocus) {
+                restoreId = null
+                initialFocus = false
+            }
+        } else {
+            FocusRestore(null, false) {}
         },
         open = { items, index ->
             val s = items[index]
             restoreId = s.id
+            leavingForDetail = true
             val playable = items.filter { it.url.isNotEmpty() }
             when {
                 s.type == ContentType.SERIES && s.url.isEmpty() -> onSeries(s)
@@ -215,6 +230,7 @@ fun HomeScreen(
         toggleWatchLater = { s -> scope.launch { repo.store.toggleWatchLater(favoriteKey(playlist, s)) } },
         resume = { s ->
             restoreId = s.id
+            leavingForDetail = true
             val series = s.seriesId
             if (series != null) onSeries(s.copy(id = series)) else if (s.type == ContentType.SERIES && s.url.isEmpty()) onSeries(s) else onPlay(listOf(s), 0)
         },
@@ -355,6 +371,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .focusRequester(navFocus[s.ordinal])
                                 .focusProperties {
+                                    canFocus = !restoringContent
                                     up = FocusRequester.Cancel
                                     if (s.ordinal == 0) left = FocusRequester.Cancel
                                 },
@@ -371,13 +388,19 @@ fun HomeScreen(
                     icon = Icons.Rounded.Refresh,
                     description = context.getString(if (refreshing) R.string.ux_refreshing else R.string.ux_refresh),
                     enabled = !refreshing,
-                    modifier = Modifier.focusProperties { up = FocusRequester.Cancel },
+                    modifier = Modifier.focusProperties {
+                        canFocus = !restoringContent
+                        up = FocusRequester.Cancel
+                    },
                     onClick = { dev.iptv.player.data.RefreshWorker.request(repo.appContext, playlist.id) },
                 )
                 TopNavIconPill(
                     icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                     description = context.getString(R.string.play_playlists),
-                    modifier = Modifier.focusProperties { up = FocusRequester.Cancel },
+                    modifier = Modifier.focusProperties {
+                        canFocus = !restoringContent
+                        up = FocusRequester.Cancel
+                    },
                     onClick = {
                         scope.launch { repo.refresh(playlist.id) }
                         onPlaylists()
@@ -387,6 +410,7 @@ fun HomeScreen(
                     icon = Icons.Rounded.Settings,
                     description = context.getString(R.string.play_settings),
                     modifier = Modifier.focusProperties {
+                        canFocus = !restoringContent
                         up = FocusRequester.Cancel
                         right = FocusRequester.Cancel
                     },

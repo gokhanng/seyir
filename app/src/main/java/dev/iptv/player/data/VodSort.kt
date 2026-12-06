@@ -18,15 +18,34 @@ private val collator: Collator = Collator.getInstance(Locale("tr", "TR"))
 fun sortStreams(items: List<Stream>, sort: VodSort): List<Stream> = when (sort) {
     VodSort.DEFAULT -> items
     VodSort.RECENT -> latestOf(items, Int.MAX_VALUE)
-    VodSort.RATING -> items.sortedByDescending { it.rating?.toDoubleOrNull() ?: -1.0 }
+    VodSort.RATING -> items
+        .map { it to (it.rating?.toDoubleOrNull() ?: -1.0) }
+        .sortedByDescending { it.second }
+        .map { it.first }
     VodSort.AZ -> items.sortedWith { a, b -> collator.compare(a.name, b.name) }
     VodSort.ZA -> items.sortedWith { a, b -> collator.compare(b.name, a.name) }
-    VodSort.YEAR -> items.sortedByDescending { it.year?.take(4)?.toIntOrNull() ?: -1 }
+    VodSort.YEAR -> items
+        .map { it to (it.year?.take(4)?.toIntOrNull() ?: -1) }
+        .sortedByDescending { it.second }
+        .map { it.first }
 }
 
-/** Newest first by the panel's `added` timestamp; without timestamps (M3U) the list order is kept. */
+/**
+ * Newest first by the panel's `added` timestamp (breaking ties by numeric panel id descending).
+ * When timestamps are missing, numeric Xtream IDs sort newest-first; non-numeric M3U lists keep their order.
+ */
 fun latestOf(items: List<Stream>, limit: Int): List<Stream> {
-    val sorted = if (items.any { it.added != null }) items.sortedByDescending { it.added ?: 0L } else items
+    val sorted = when {
+        items.any { (it.added ?: 0L) > 0L } -> items
+            .map { Triple(it, it.added?.takeIf { a -> a > 0L } ?: Long.MIN_VALUE, it.id.toLongOrNull() ?: Long.MIN_VALUE) }
+            .sortedWith(compareByDescending<Triple<Stream, Long, Long>> { it.second }.thenByDescending { it.third })
+            .map { it.first }
+        items.any { it.id.toLongOrNull() != null } -> items
+            .map { it to (it.id.toLongOrNull() ?: Long.MIN_VALUE) }
+            .sortedByDescending { it.second }
+            .map { it.first }
+        else -> items
+    }
     return sorted.take(limit)
 }
 

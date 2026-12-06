@@ -82,6 +82,7 @@ data class SeriesInfo(
     val logo: String? = null,
 )
 
+@Serializable
 data class VodInfo(
     val plot: String?,
     val backdrop: String?,

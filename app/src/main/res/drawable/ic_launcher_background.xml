@@ -8,8 +8,8 @@
                 android:type="linear"
                 android:startX="0" android:startY="0"
                 android:endX="108" android:endY="108"
-                android:startColor="#171D2A"
-                android:endColor="#080A10" />
+                android:startColor="#161B26"
+                android:endColor="#090C12" />
         </aapt:attr>
     </path>
 </vector>

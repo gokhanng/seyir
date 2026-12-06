@@ -72,6 +72,8 @@ class Tmdb internal constructor(
 
     private val lookupLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     private val memory = java.util.concurrent.ConcurrentHashMap<String, TmdbInfo>()
+    private val detailsMemory = java.util.concurrent.ConcurrentHashMap<String, TmdbInfo>()
+    private val seasonMemory = java.util.concurrent.ConcurrentHashMap<String, Map<Int, TmdbEpisodeInfo>>()
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -165,6 +167,12 @@ class Tmdb internal constructor(
         }
     }
 
+    /** Synchronous in-memory lookup for previously loaded season episodes so SeriesDetail renders on frame 0 without jumping. */
+    fun cachedSeasonEpisodes(tmdbId: Long?, season: Int): Map<Int, TmdbEpisodeInfo>? {
+        val id = tmdbId?.takeIf { it > 0 } ?: return null
+        return seasonMemory["season3-$id-$season.json"]
+    }
+
     /**
      * Episode metadata of one season from TMDB (episode number → title, `w300` still URL, runtime mins),
      * Turkish first, English for episodes TMDB only names generically ("Bölüm 3"). Cached per season.
@@ -176,9 +184,11 @@ class Tmdb internal constructor(
         tmdbId: Long? = null,
     ): Map<Int, TmdbEpisodeInfo> {
         val basic = lookup(seriesTitle, ContentType.SERIES, yearHint, tmdbId = tmdbId) ?: return emptyMap()
+        val key = "season3-${basic.tmdbId}-$season.json"
+        seasonMemory[key]?.let { return it }
         return withContext(Dispatchers.IO) {
-            val file = File(dir, "season3-${basic.tmdbId}-$season.json")
-            readSeasonCache(file)?.let { return@withContext it }
+            val file = File(dir, key)
+            readSeasonCache(file)?.let { seasonMemory[key] = it; return@withContext it }
             try {
                 fun fetchRaw(lang: String): List<JsonObject> =
                     (request("/tv/${basic.tmdbId}/season/$season", mapOf("language" to lang))["episodes"] as? JsonArray).orEmpty()
@@ -191,6 +201,7 @@ class Tmdb internal constructor(
                 val en = if (needsEn) runCatching { fetchRaw("en-US") }.getOrDefault(emptyList()) else emptyList()
                 val parsed = parseTmdbSeasonEpisodes(tr, en)
                 runCatching { file.writeText(json.encodeToString(parsed.mapKeys { it.key.toString() })) }
+                seasonMemory[key] = parsed
                 parsed
             } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyMap() }
         }
@@ -219,9 +230,11 @@ class Tmdb internal constructor(
         durationSecs: Int? = null,
     ): TmdbInfo? {
         val basic = lookup(rawTitle, type, yearHint, tmdbId, durationSecs) ?: return null
+        val key = "details-v2-$type-${basic.tmdbId}.json"
+        detailsMemory[key]?.let { return it }
         return withContext(Dispatchers.IO) {
-            val file = File(dir, "details-v2-$type-${basic.tmdbId}.json")
-            readCache(file)?.let { return@withContext it }
+            val file = File(dir, key)
+            readCache(file)?.let { detailsMemory[key] = it; return@withContext it }
             try {
                 val kind = if (type == ContentType.SERIES) "tv" else "movie"
                 val root = request(
@@ -254,7 +267,10 @@ class Tmdb internal constructor(
                     cast = cast.joinToString(", ").ifBlank { null },
                     director = director.joinToString(", ").ifBlank { null },
                     logo = pickTmdbLogo(logos) ?: basic.logo,
-                ).also { file.writeText(json.encodeToString(it)) }
+                ).also {
+                    runCatching { file.writeText(json.encodeToString(it)) }
+                    detailsMemory[key] = it
+                }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { basic }
         }
     }

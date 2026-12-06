@@ -68,16 +68,26 @@ class WatchHistory(context: Context, private val scope: CoroutineScope) {
 
     /** Per-profile key namespace ("" for the default profile); follows [ProfileStore.activeIdFlow]. */
     private val prefix = kotlinx.coroutines.flow.MutableStateFlow(ProfileStore.profileScopedKey(""))
+    @Volatile private var cachedSnapshot: Pair<String, List<HistoryEntry>>? = null
     var keyPrefix: String
         get() = prefix.value
         set(v) { prefix.value = v }
 
     fun scoped(favKey: String) = keyPrefix + favKey
 
+    /** Synchronous latest snapshot for the active profile so returning screens never flash LoadingState. */
+    fun cachedEntries(): List<HistoryEntry>? =
+        cachedSnapshot?.takeIf { it.first == keyPrefix }?.second
+
     /** Newest first, for the current key prefix. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val entries: Flow<List<HistoryEntry>> = prefix.flatMapLatest { p ->
-        store.data.map { prefs -> decode(prefs[entriesKey]).filter { historyBelongsTo(it.key, p) }.sortedByDescending { it.updatedAt } }
+        store.data.map { prefs ->
+            decode(prefs[entriesKey])
+                .filter { historyBelongsTo(it.key, p) }
+                .sortedByDescending { it.updatedAt }
+                .also { cachedSnapshot = p to it }
+        }
     }
 
     suspend fun entry(playlist: Playlist, stream: Stream): HistoryEntry? {

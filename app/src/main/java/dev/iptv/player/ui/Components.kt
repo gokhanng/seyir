@@ -124,57 +124,41 @@ fun formatClock(epochSeconds: Long): String {
 
 @Composable
 fun BrandMark(size: Dp = 40.dp) {
-    // Seyir mark: dark obsidian squircle with warm amber border, golden cinema screen portal arc, and ivory-gold rounded play wedge.
+    // Seyir split-prism play mark: matte-white upper prism + warm cinema-amber lower prism on obsidian squircle.
     androidx.compose.foundation.Canvas(Modifier.size(size)) {
         val s = this.size.minDimension
-        val cr = androidx.compose.ui.geometry.CornerRadius(s * 0.28f)
+        val cr = androidx.compose.ui.geometry.CornerRadius(s * 0.26f)
         drawRoundRect(
-            brush = Brush.linearGradient(listOf(Color(0xFF181E2C), Color(0xFF090C12))),
+            brush = Brush.linearGradient(listOf(Color(0xFF161B26), Color(0xFF0A0D13))),
             cornerRadius = cr,
         )
-        drawRoundRect(
-            color = Color(0x5AF2B544),
-            cornerRadius = cr,
-            style = Stroke(width = (s * 0.032f).coerceAtLeast(1f)),
-        )
-        val fx = s * 0.21f
-        val fy = s * 0.25f
-        val fw = s * 0.50f
-        val fh = s * 0.50f
-        val fr = s * 0.13f
-        val endX = fx + fw * 0.76f
-        val portal = androidx.compose.ui.graphics.Path().apply {
-            moveTo(endX, fy)
-            lineTo(fx + fr, fy)
-            quadraticTo(fx, fy, fx, fy + fr)
-            lineTo(fx, fy + fh - fr)
-            quadraticTo(fx, fy + fh, fx + fr, fy + fh)
-            lineTo(endX, fy + fh)
+        // Map coordinates from the 108-unit launcher icon's inner 72-unit canvas (18..90) into 0..s.
+        fun nx(v: Float) = ((v - 18f) / 72f) * s
+        fun ny(v: Float) = ((v - 18f) / 72f) * s
+        val topShard = androidx.compose.ui.graphics.Path().apply {
+            moveTo(nx(39.31f), ny(31.42f))
+            quadraticTo(nx(37.00f), ny(31.42f), nx(37.00f), ny(35.47f))
+            lineTo(nx(37.00f), ny(59.75f))
+            lineTo(nx(59.78f), ny(42.83f))
+            lineTo(nx(42.27f), ny(32.47f))
+            quadraticTo(nx(40.49f), ny(31.42f), nx(39.31f), ny(31.42f))
+            close()
         }
-        drawPath(
-            path = portal,
-            brush = Brush.linearGradient(listOf(Color(0xFFFFCF60), Color(0xFFD98A1B))),
-            style = Stroke(
-                width = s * 0.092f,
-                cap = StrokeCap.Round,
-                join = androidx.compose.ui.graphics.StrokeJoin.Round,
-            ),
-        )
-        // Normalized from the 60-unit safe zone in ic_launcher_foreground.xml
-        fun nx(v: Float) = ((v - 24f) / 60f) * s
-        fun ny(v: Float) = ((v - 24f) / 60f) * s
-        val play = androidx.compose.ui.graphics.Path().apply {
-            moveTo(nx(50.39f), ny(45.79f))
-            quadraticTo(nx(50.39f), ny(42.07f), nx(53.66f), ny(43.83f))
-            lineTo(nx(69.29f), ny(52.24f))
-            quadraticTo(nx(72.57f), ny(54.0f), nx(69.29f), ny(55.76f))
-            lineTo(nx(53.66f), ny(64.17f))
-            quadraticTo(nx(50.39f), ny(65.93f), nx(50.39f), ny(62.21f))
+        drawPath(path = topShard, color = Color(0xFFF5F6F8))
+        val botShard = androidx.compose.ui.graphics.Path().apply {
+            moveTo(nx(66.44f), ny(46.78f))
+            lineTo(nx(37.00f), ny(68.65f))
+            lineTo(nx(37.00f), ny(72.53f))
+            quadraticTo(nx(37.00f), ny(76.58f), nx(39.31f), ny(76.58f))
+            quadraticTo(nx(40.49f), ny(76.58f), nx(42.27f), ny(75.53f))
+            lineTo(nx(73.38f), ny(57.12f))
+            quadraticTo(nx(78.65f), ny(54.00f), nx(73.38f), ny(50.88f))
+            lineTo(nx(66.44f), ny(46.78f))
             close()
         }
         drawPath(
-            path = play,
-            brush = Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFDF9E))),
+            path = botShard,
+            brush = Brush.linearGradient(listOf(Color(0xFFFFCA58), Color(0xFFE89C24))),
         )
     }
 }

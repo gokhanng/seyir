@@ -38,9 +38,10 @@ class ContentMapperTest {
     @Test
     fun tmdbIdRoundTripsThroughContentMapper() {
         val mapper = ContentMapper(PlaylistSource.Xtream("http://s:80", "user", "pw123"), codec)
-        val movie = Stream("9", "Movie", null, "http://s:80/movie/user/pw123/9.mp4", "1", ContentType.MOVIE, tmdbId = 1032892L)
+        val movie = Stream("9", "Movie", null, "http://s:80/movie/user/pw123/9.mp4", "1", ContentType.MOVIE, tmdbId = 1032892L, added = 1763800000L)
         val row = mapper.toEntity("p", movie, 0)
         assertEquals(1032892L, row.tmdbId)
+        assertEquals(1763800000L, row.added)
         assertEquals(movie, mapper.toStream(row))
     }
 }

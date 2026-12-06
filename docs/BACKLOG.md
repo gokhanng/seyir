@@ -1,6 +1,6 @@
 # Seyir backlog
 
-Bu dosyada kullanıcının istekleri ve testlerde bulunan sorunlar tutulur. Biten maddeler işaretlenir, silinmez. Son güncelleme: 2026-11-22 (Filmler ve Diziler arasında paylaşılan kalıcı sıralama seçimi + anlık BrowseMemory önbelleği; sürüm 0.2.18).
+Bu dosyada kullanıcının istekleri ve testlerde bulunan sorunlar tutulur. Biten maddeler işaretlenir, silinmez. Son güncelleme: 2026-12-06 (Split-prism logo/banner, kalıcı küresel sıralama + Room added sütunuyla Son Eklenen düzeltmesi, Film/Dizi detay bellek+disk önbelleği, geri dönüş odak düzeltmesi, 4K OOM/MediaSession çökme koruması, son seçilen altyazıyı hatırlayan deterministik altyazı seçimi; sürüm 0.2.19).
 
 ## P0 — Şu an açık
 
@@ -147,3 +147,11 @@ Logo ayrıca çalışılacak; şu an sade bir göz-oynat işareti.
 - [x] Ayarlar ekranı design v2'ye taşındı (2026-11-22, TV'de doğrulandı): odaklı satır beyaz zemin + koyu yazı, açık anahtarlar ve seçili değerler amber. Uygulamadaki mavi "Primary" rengi amber oldu (diyalog düğmeleri, giriş alanları, çoklu izleme çerçevesi, rozetler); amber üstündeki yazılar koyu.
 - [x] EPG başlıklarında HTML kodları (2026-11-22, TV'de doğrulandı): "0---gt;100" artık "0--->100". Ayrıştırırken ve veritabanından okurken çözülüyor (eski kayıtlar da düzelir); iki kez kodlanmış ve "&" kaybolmuş biçimler dahil, harften sonra gelen "gt;" dokunulmuyor (birim testli).
 - [x] Uzun basma menüsü (2026-11-22, TV'de doğrulandı): odak artık ilk seçenekte; menüyü açan uzun basışın tuştan kalkışı yok sayılıyor (yeni bir OK gerekiyor), böylece yanlışlıkla seçim olmuyor. Silme onaylarında odak Vazgeç'te.
+- [x] **0.2.19 (kod 39) — 7 kullanıcı bildirimi + dalgalı Wi-Fi tamponu + tam E2E doğrulama (2026-12-06, TCL TV'de doğrulandı):**
+  - **Yeni Split-Prism logo & TV banner:** `BrandMark`, adaptive icon (`ic_launcher_foreground/background.xml`) ve 640×360 TV banner (`drawable-xhdpi/banner.png`) yenilendi.
+  - **Kalıcı varsayılan sıralama:** `Setting.VodSortOrder` / `Setting.LiveSortOrder` ile son seçilen sıralama Filmler/Diziler genelinde ve soğuk yeniden başlatmada kalıcı hale getirildi.
+  - **"Son eklenen" (`RECENT`) sıralaması:** `ContentDb` v3 şemasına `added` sütunu eklendi; `XtreamApi.parseAddedTimestamp` + `VodSort.latestOf` ile gerçek eklenme zamanı + sayısal ID sırası düzeltildi.
+  - **TMDB / Detay önbelleği & zıplamasız açılış:** `Repository` bellek + disk (`movie-details-v1`) ve `Tmdb` bellek önbellekleriyle Film/Dizi detay ekranları tekrar açılışta ~450-550 ms'de tek seferde açılıyor, odak doğrudan `Oynat` / `Kaldığın yerden devam et`'e oturuyor.
+  - **0 ms geri dönüş & birebir odak koruma:** `WatchHistory.cachedEntries()`, `VodViewCache`, `homeRowsCache`, `MetadataCatalog` değişim kısa devresi ve `HomeScreen` `Lifecycle.State.RESUMED` `FocusRestore` kilidi ile filmden/diziden geri dönüşte `Yükleniyor` flaşı kalktı; hem 1. hem 2. geri dönüşte ve `Tür` filtresi etkinken imleç 600 ms'de birebir aynı piksel koordinatına dönüyor.
+  - **Çökme koruması & dalgalı Wi-Fi tamponu:** TV `logcat -b crash`'te yakalanan iki gerçek çökme (`OutOfMemoryError` 192 MB ve Realtek `MediaCodec_loop` native `SIGABRT`) için `android:largeHeap="true"`, Coil 15% bellek sınırı + `RGB_565`, `forceDisableMediaCodecAsynchronousQueueing()` ve 45 sn / 48 MB tavanlı tampon + 10 sn geri tampon uygulandı. E2E boyunca 0 çökme, 33.5 MB Java heap / 84.3 MB toplam PSS, 24-25 fps 0 kare kaybı doğrulandı.
+  - **Tutarlı & kalıcı altyazı seçimi:** `PlayerTracks.subtitlePickDetailed` (temiz tam > SDH > zorunlu, deterministik) + `AudioSubtitleSheet` / `PlayerSettingsPanel` üzerinden yapılan seçimlerin (Kapalı dahil) anında `Setting.SubtitleLanguage`'a kaydedilmesi ve `Ayarlar → Oynatıcı`'da yansıması TV'de doğrulandı.

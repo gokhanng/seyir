@@ -202,6 +202,59 @@ internal fun subtitlePick(tracks: List<Pair<String?, Boolean>>, preferred: Strin
     return (matches.firstOrNull { !it.value.second } ?: matches.firstOrNull())?.index
 }
 
+internal data class SubtitleCandidate(
+    val language: String?,
+    val label: String?,
+    val forced: Boolean,
+    val sdh: Boolean,
+)
+
+private val forcedLabelRegex = Regex("""(?i)\b(forced|signs|songs|zorunlu)\b""")
+private val sdhLabelRegex = Regex("""(?i)\b(sdh|cc|hi)\b""")
+
+internal fun isForcedSubtitle(selectionFlags: Int, label: String?): Boolean =
+    (selectionFlags and C.SELECTION_FLAG_FORCED != 0) || (label != null && forcedLabelRegex.containsMatchIn(label))
+
+internal fun isSdhSubtitle(roleFlags: Int, label: String?): Boolean =
+    (roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0) || (label != null && sdhLabelRegex.containsMatchIn(label))
+
+/** Resolves a track's ISO 639-1 language from its metadata code, falling back to recognizable track labels. */
+internal fun inferTrackLanguage(code: String?, label: String?): String? {
+    normalizeLanguage(code)?.let { return it }
+    val l = label?.trim()?.lowercase(Locale.ROOT)?.replace("\u0307", "")?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        "türk" in l || "turk" in l -> "tr"
+        "engl" in l || "ingil" in l -> "en"
+        "deut" in l || "germ" in l || "alman" in l -> "de"
+        "fran" in l || "fren" in l -> "fr"
+        "arab" in l || "arap" in l -> "ar"
+        "russ" in l || "rus" in l -> "ru"
+        "span" in l || "espa" in l || "ispanyol" in l -> "es"
+        "ital" in l -> "it"
+        else -> null
+    }
+}
+
+/**
+ * Deterministic subtitle picker: matches by code or label fallback and prioritizes
+ * clean full tracks > SDH full tracks > forced tracks (never flipping randomly between tracks).
+ */
+internal fun subtitlePickDetailed(tracks: List<SubtitleCandidate>, preferred: String?): Int? {
+    val want = normalizeLanguage(preferred) ?: return null
+    val matches = tracks.withIndex().filter { inferTrackLanguage(it.value.language, it.value.label) == want }
+    if (matches.isEmpty()) return null
+    return (matches.firstOrNull { !it.value.forced && !it.value.sdh }
+        ?: matches.firstOrNull { !it.value.forced }
+        ?: matches.first()).index
+}
+
+/** Setting value to persist for [Setting.PreferredSubtitleLanguage] when the user picks [option] in the player. */
+internal fun subtitleSettingForOption(option: TrackOption): String? {
+    val group = option.group ?: return ""
+    val f = group.getTrackFormat(option.index)
+    return inferTrackLanguage(f.language, f.label)
+}
+
 /** The track's own label unless it just repeats the language ("Türkçe · TÜRKÇE", "Turkish"). */
 private fun extraLabel(context: Context, f: Format, languageName: String?): String? {
     val label = f.label?.trim()?.takeIf { it.isNotBlank() } ?: return null

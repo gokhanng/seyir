@@ -45,11 +45,14 @@ import dev.iptv.player.data.ProfileStore
 import dev.iptv.player.data.VodSort
 import dev.iptv.player.data.browseChoice
 import dev.iptv.player.data.browseKey
+import dev.iptv.player.data.cachedBrowseChoice
+import dev.iptv.player.data.cachedVodSort
 import dev.iptv.player.data.filterByGenre
 import dev.iptv.player.data.genresOf
 import dev.iptv.player.data.latestOf
 import dev.iptv.player.data.saveBrowseChoice
 import dev.iptv.player.data.saveBrowseChoiceAsync
+import dev.iptv.player.data.saveVodSortAsync
 import dev.iptv.player.data.sortStreams
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -168,9 +171,14 @@ fun VodSection(repo: Repository, playlist: Playlist, type: ContentType, actions:
     val uiContext = LocalContext.current
     val profileId by ProfileStore.activeIdFlow.collectAsState()
     val choiceKey = remember(profileId, playlist.id, type) { browseKey(profileId, playlist.id, type) }
+    val initialLoad = remember(playlist.id, type, choiceKey) {
+        val cached = repo.cachedContent(playlist, type) ?: return@remember Load.Loading
+        val choice = cachedBrowseChoice(choiceKey) ?: return@remember Load.Loading
+        Load.Ok(cached to choice)
+    }
     // Lint misses the direct ProduceStateScope.value assignment in this producer.
     @SuppressLint("ProduceStateDoesNotAssignValue")
-    val state by produceState<Load<Pair<Content, BrowseChoice>>>(Load.Loading, playlist.id, type, choiceKey) {
+    val state by produceState<Load<Pair<Content, BrowseChoice>>>(initialLoad, playlist.id, type, choiceKey) {
         value = loadCatching { repo.content(playlist, type) to repo.settings.browseChoice(choiceKey) }
     }
     when (val s = state) {
@@ -219,33 +227,55 @@ private fun VodBrowser(
     val uiContext = LocalContext.current
     val scope = rememberCoroutineScope()
     val rules = actions.rules
-    val loadedSort = VodSort.entries.firstOrNull { it.name == initialChoice.sort } ?: VodSort.DEFAULT
+    val loadedSort = cachedVodSort()
+        ?: VodSort.entries.firstOrNull { it.name == initialChoice.sort }
+        ?: VodSort.DEFAULT
+    val storedSortName by repo.settings.flow(Setting.VodSortOrder).collectAsState(initial = loadedSort.name)
+    val sort = VodSort.entries.firstOrNull { it.name == storedSortName } ?: loadedSort
     val loadedCategory = initialChoice.category.ifEmpty { SpecialCategory.ALL.name }
-    var sort by rememberSaveable(choiceKey, loadedSort) { mutableStateOf(loadedSort) }
-    var genre by rememberSaveable { mutableStateOf<String?>(null) }
+    var genre by rememberSaveable(choiceKey) { mutableStateOf<String?>(null) }
     var selectedKey by rememberSaveable(choiceKey, loadedCategory) { mutableStateOf(loadedCategory) }
-    var lastSaved by remember(choiceKey, loadedCategory, loadedSort) { mutableStateOf(BrowseChoice(loadedCategory, loadedSort.name)) }
+    var lastSavedCategory by remember(choiceKey, loadedCategory) { mutableStateOf(loadedCategory) }
     LaunchedEffect(choiceKey, selectedKey, sort) {
-        if (selectedKey != lastSaved.category || sort.name != lastSaved.sort) {
-            lastSaved = BrowseChoice(selectedKey, sort.name)
+        if (selectedKey != lastSavedCategory) {
+            lastSavedCategory = selectedKey
             repo.settings.saveBrowseChoice(choiceKey, selectedKey, sort.name)
         }
     }
     var confirmClear by remember { mutableStateOf(false) }
-    val history by repo.history.entries.collectAsState(initial = null)
+    val history by repo.history.entries.collectAsState(initial = repo.history.cachedEntries())
     val metadataEnabled by repo.settings.flow(Setting.TmdbEnabled).collectAsState(initial = true)
     val listView by repo.settings.flow(Setting.VodListView).collectAsState(initial = false)
     val initialMetadata = remember(repo, playlist.id, type) { repo.metadata.cached(playlist.id, type) }
     val metadata by remember(repo, playlist.id, type) { repo.metadata.observe(playlist.id, type) }.collectAsState(initial = initialMetadata)
     var availableGenres by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(type, metadataEnabled) { availableGenres = if (metadataEnabled) repo.tmdb.genres(type) else emptyList() }
+    val viewKey = VodViewKey(
+        content = content,
+        rules = rules,
+        favorites = actions.favorites,
+        watchLater = actions.watchLater,
+        history = history,
+        selectedKey = selectedKey,
+        sort = sort,
+        genre = genre,
+        metadata = if (metadataEnabled) metadata else null,
+        metadataEnabled = metadataEnabled,
+    )
+    val cachedView = remember(choiceKey) { vodViewCache[choiceKey]?.second }
     // Filtering/sorting ~20k titles takes far longer than a frame: do it off the main thread and keep
-    // showing the previous result meanwhile (this was the 1-2 s freeze when opening Movies/Series).
-    val view = rememberBackground(content, rules, playlist.id, type, actions.favorites, actions.watchLater, history, selectedKey, sort, genre, metadata, metadataEnabled) {
+    // showing the previous (or cached) result meanwhile so returning from a detail page renders on frame 0.
+    val view = rememberBackground(
+        content, rules, playlist.id, type, actions.favorites, actions.watchLater, history, selectedKey, sort, genre, metadata, metadataEnabled,
+        initial = cachedView,
+    ) {
         val h = history ?: return@rememberBackground null
         val m = if (metadataEnabled) (metadata ?: return@rememberBackground null) else emptyMap()
+        vodViewCache[choiceKey]?.takeIf { it.first == viewKey }?.second?.let { return@rememberBackground it }
         val enriched = content.copy(items = content.items.map { withCatalogMetadata(it, if (metadataEnabled) m[it.id] else null, sort == VodSort.RATING) })
-        buildVodView(uiContext, playlist, type, enriched, rules, actions.favorites, actions.watchLater, h, selectedKey, sort, genre)
+        buildVodView(uiContext, playlist, type, enriched, rules, actions.favorites, actions.watchLater, h, selectedKey, sort, genre).also {
+            vodViewCache[choiceKey] = viewKey to it
+        }
     }
     if (view == null) {
         LoadingState()
@@ -278,16 +308,28 @@ private fun VodBrowser(
     val restore = actions.restore
     val restoreIndex = restore.itemId?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
     var focused by remember { mutableStateOf<Stream?>(null) }
-    LaunchedEffect(Unit) {
+    var restoreFocused by remember(restore.itemId) { mutableStateOf(false) }
+    LaunchedEffect(restore.itemId, restoreIndex) {
         if (restoreIndex >= 0) {
-            gridState.scrollToItem(restoreIndex)
+            // Let rememberLazyGridState lay out its saved scroll position first so we never scroll unnecessarily.
             withFrameNanos { }
-            runCatching { firstItemReq.requestFocus() }
+            val visible = gridState.layoutInfo.visibleItemsInfo.any { it.index == restoreIndex }
+            if (!visible) gridState.scrollToItem(restoreIndex)
+            restoreFocused = false
+            // Retry across frames so focus lands on the exact card even while NavHost finishes popExitTransition (150ms).
+            for (attempt in 0 until 20) {
+                withFrameNanos { }
+                if (restoreFocused) break
+                runCatching { firstItemReq.requestFocus() }
+            }
+            restore.done()
         } else if (restore.initial) {
             withFrameNanos { }
             selectedReq.requestFocus()
+            restore.done()
+        } else if (restore.itemId != null) {
+            restore.done()
         }
-        if (restore.itemId != null || restore.initial) restore.done()
     }
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0) {
@@ -303,10 +345,16 @@ private fun VodBrowser(
         handledJump = jumpToGrid
         gridFocusIndex = 0
         withFrameNanos { }
-        if (shown.isEmpty()) return@LaunchedEffect
+        if (shown.isEmpty()) {
+            gridFocusIndex = -1
+            return@LaunchedEffect
+        }
         gridState.scrollToItem(0)
-        withFrameNanos { }
-        runCatching { firstItemReq.requestFocus() }
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { firstItemReq.requestFocus(); true }.getOrDefault(false)) break
+        }
+        gridFocusIndex = -1
     }
 
     Row(Modifier.fillMaxSize()) {
@@ -409,7 +457,7 @@ private fun VodBrowser(
                     VodSort.entries.map { it to sortLabel(uiContext, it) },
                     sort,
                     {
-                        sort = it
+                        repo.settings.saveVodSortAsync(it)
                         repo.settings.saveBrowseChoiceAsync(choiceKey, selectedKey, it.name)
                     },
                     Modifier.focusRequester(sortFocus).focusProperties {
@@ -455,13 +503,18 @@ private fun VodBrowser(
                     columns = if (listView) 2 else columns,
                     listView = listView,
                     state = gridState,
-                    focusIndex = if (gridFocusIndex >= 0) gridFocusIndex else restoreIndex,
+                    focusIndex = if (restoreIndex >= 0) restoreIndex else gridFocusIndex,
                     focusRequester = firstItemReq,
                     entryRequester = gridEntry,
                     onLeftTarget = { if (catVisible()) selectedReq.target else FocusRequester.Default },
                     onUpTarget = sortFocus,
                     categoryName = selPid?.let { selected.name },
-                    onFocused = { focused = it },
+                    onFocused = { s ->
+                        focused = s
+                        if (restoreIndex >= 0 && shown.getOrNull(restoreIndex)?.id == s.id) {
+                            restoreFocused = true
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -532,7 +585,10 @@ internal fun PosterGrid(
 ) {
     // Coming back from the category list returns to the last focused poster if it is on screen, else the
     // top-left visible one. (Modifier.focusRestorer crashed inside lazy layouts.)
-    var lastFocused by remember(items.firstOrNull()?.id, items.size) { mutableIntStateOf(-1) }
+    var lastFocused by remember(items.firstOrNull()?.id, items.size) { mutableIntStateOf(focusIndex) }
+    LaunchedEffect(focusIndex) {
+        if (focusIndex >= 0) lastFocused = focusIndex
+    }
     val entryIndex by remember(state, items) {
         derivedStateOf {
             visibleEntryIndex(state.layoutInfo.visibleItemsInfo.map { it.index }, items.size, lastFocused)
@@ -601,7 +657,10 @@ fun MediaRows(
     val restoreRow = restore.itemId?.let { id -> rows.indexOfFirst { r -> r.items.any { it.id == id } } } ?: -1
     val initialRow = if (restoreRow < 0 && restore.initial) 0 else -1
     var row0FocusTrigger by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { if (restoreRow >= 0) columnState.scrollToItem(restoreRow) }
+    LaunchedEffect(restore.itemId, restoreRow) {
+        if (restoreRow >= 0) columnState.scrollToItem(restoreRow)
+        else if (restore.itemId != null) restore.done()
+    }
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0 && rows.isNotEmpty()) {
             columnState.scrollToItem(0)
@@ -869,6 +928,45 @@ private class VodView(
     val genre: String?,
     val shown: List<Stream>,
 )
+
+private class VodViewKey(
+    val content: Content,
+    val rules: ContentRules,
+    val favorites: Set<String>,
+    val watchLater: Set<String>,
+    val history: List<dev.iptv.player.data.HistoryEntry>?,
+    val selectedKey: String,
+    val sort: VodSort,
+    val genre: String?,
+    val metadata: Map<String, dev.iptv.player.data.tmdb.TmdbInfo>?,
+    val metadataEnabled: Boolean,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is VodViewKey) return false
+        return content === other.content &&
+            rules == other.rules &&
+            favorites == other.favorites &&
+            watchLater == other.watchLater &&
+            history == other.history &&
+            selectedKey == other.selectedKey &&
+            sort == other.sort &&
+            genre == other.genre &&
+            metadata === other.metadata &&
+            metadataEnabled == other.metadataEnabled
+    }
+
+    override fun hashCode(): Int {
+        var r = System.identityHashCode(content)
+        r = 31 * r + selectedKey.hashCode()
+        r = 31 * r + sort.hashCode()
+        r = 31 * r + (genre?.hashCode() ?: 0)
+        r = 31 * r + System.identityHashCode(metadata)
+        return r
+    }
+}
+
+private val vodViewCache = java.util.concurrent.ConcurrentHashMap<String, Pair<VodViewKey, VodView>>()
 
 private fun buildVodView(
     uiContext: android.content.Context,

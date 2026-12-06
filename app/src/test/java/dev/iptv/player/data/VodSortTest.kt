@@ -10,11 +10,22 @@ class VodSortTest {
         Stream(id, name, null, "u", "c", ContentType.MOVIE, rating = rating, year = year, added = added, genre = genre)
 
     @Test
-    fun latestUsesAddedTimestampsOrListOrder() {
-        val withAdded = listOf(s("a", added = 1), s("b", added = 3), s("c", added = 2))
-        assertEquals(listOf("b", "c"), latestOf(withAdded, 2).map { it.id })
-        val noAdded = listOf(s("a"), s("b"), s("c"))
-        assertEquals(listOf("a", "b"), latestOf(noAdded, 2).map { it.id })
+    fun latestUsesAddedTimestampsOrNumericIdOrListOrder() {
+        val withAdded = listOf(s("1", added = 100), s("2", added = 300), s("3", added = 300), s("4", added = 200))
+        assertEquals(listOf("3", "2", "4"), latestOf(withAdded, 3).map { it.id })
+        val numericNoAdded = listOf(s("10"), s("50"), s("25"))
+        assertEquals(listOf("50", "25"), latestOf(numericNoAdded, 2).map { it.id })
+        val nonNumericNoAdded = listOf(s("a"), s("b"), s("c"))
+        assertEquals(listOf("a", "b"), latestOf(nonNumericNoAdded, 2).map { it.id })
+    }
+
+    @Test
+    fun parsesAddedTimestampsInSecondsMillisAndIsoDates() {
+        assertEquals(1763800000L, parseAddedTimestamp("1763800000"))
+        assertEquals(1763800000L, parseAddedTimestamp("1763800000000"))
+        assertEquals(1704110400L, parseAddedTimestamp("2024-01-01 12:00:00"))
+        assertEquals(null, parseAddedTimestamp("0"))
+        assertEquals(null, parseAddedTimestamp(""))
     }
 
     @Test
