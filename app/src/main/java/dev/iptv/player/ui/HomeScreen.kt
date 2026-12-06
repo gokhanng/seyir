@@ -365,7 +365,8 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Section.entries.forEach { s ->
+                    // Downloads lives with the icon buttons on the right: five text pills do not fit a phone.
+                    Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
                         val activeTab = s == section && !recordings && searchType == null
                         TopNavPill(
                             label = s.label,
@@ -387,6 +388,16 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TopNavIconPill(
+                    icon = Icons.Rounded.Download,
+                    description = context.getString(R.string.dl_section),
+                    selected = section == Section.DOWNLOADS && !recordings && searchType == null,
+                    modifier = Modifier.focusRequester(navFocus[Section.DOWNLOADS.ordinal]).focusProperties {
+                        canFocus = !restoringContent
+                        up = FocusRequester.Cancel
+                    },
+                    onClick = { selectSection(Section.DOWNLOADS) },
+                )
                 TopNavIconPill(
                     icon = Icons.Rounded.Refresh,
                     description = context.getString(if (refreshing) R.string.ux_refreshing else R.string.ux_refresh),
@@ -649,6 +660,7 @@ private fun TopNavIconPill(
     description: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -656,7 +668,12 @@ private fun TopNavIconPill(
         enabled = enabled,
         modifier = modifier.size(38.dp).pointerClick(onClick),
         shape = ClickableSurfaceDefaults.shape(CircleShape),
-        colors = ClickableSurfaceDefaults.colors(
+        colors = if (selected) ClickableSurfaceDefaults.colors(
+            containerColor = Color(0x24F2B544),
+            contentColor = Color(0xFFF2B544),
+            focusedContainerColor = Color(0xFFF5F5F7),
+            focusedContentColor = Color(0xFF07080A),
+        ) else ClickableSurfaceDefaults.colors(
             containerColor = Color(0xD910131A),
             contentColor = Palette.TextMuted,
             focusedContainerColor = Color(0xFFF5F5F7),
