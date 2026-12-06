@@ -116,6 +116,10 @@ fun DownloadsSection(repo: Repository, playlist: Playlist, onPlay: (List<Stream>
                 )
             }
         }
+        val wifiOnly by remember { repo.settings.flow(dev.iptv.player.data.Setting.DownloadWifiOnly) }.collectAsState(initial = true)
+        ToggleRow(context.getString(R.string.dl_wifi_only), wifiOnly, { v -> scope.launch { repo.settings.set(dev.iptv.player.data.Setting.DownloadWifiOnly, v); Downloads.kick(context) } },
+            subtitle = context.getString(R.string.dl_wifi_only_hint))
+        Spacer(Modifier.height(6.dp))
         Text(
             context.getString(R.string.dl_notice),
             style = MaterialTheme.typography.labelMedium,

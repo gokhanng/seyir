@@ -31,4 +31,8 @@
     <string name="dl_error_network">Connection lost</string>
     <string name="dl_error_failed">Download failed</string>
     <string name="dl_file_missing">The downloaded file is missing</string>
+    <string name="dl_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="dl_waiting_network">Waiting for an internet connection</string>
+    <string name="dl_wifi_only">Download on Wi-Fi only</string>
+    <string name="dl_wifi_only_hint">On mobile data, downloads wait until Wi-Fi is connected</string>
 </resources>

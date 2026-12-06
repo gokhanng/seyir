@@ -55,6 +55,7 @@ data class Stream(
 
 data class Content(val categories: List<Category>, val items: List<Stream>)
 
+@Serializable
 data class Episode(
     val id: String,
     val title: String,
@@ -66,6 +67,7 @@ data class Episode(
     val duration: String? = null,
 )
 
+@Serializable
 data class SeriesInfo(
     val name: String,
     val cover: String?,

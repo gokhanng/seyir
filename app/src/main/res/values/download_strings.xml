@@ -31,4 +31,8 @@
     <string name="dl_error_network">Bağlantı koptu</string>
     <string name="dl_error_failed">İndirme başarısız</string>
     <string name="dl_file_missing">İndirilen dosya bulunamadı</string>
+    <string name="dl_waiting_wifi">Wi-Fi bekleniyor</string>
+    <string name="dl_waiting_network">İnternet bağlantısı bekleniyor</string>
+    <string name="dl_wifi_only">Yalnızca Wi-Fi\'da indir</string>
+    <string name="dl_wifi_only_hint">Mobil veride indirmeler Wi-Fi bağlanana kadar bekler</string>
 </resources>

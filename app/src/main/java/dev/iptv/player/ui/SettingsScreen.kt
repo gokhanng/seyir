@@ -221,6 +221,7 @@ private fun GeneralPage(repo: Repository, onExitLeft: () -> FocusRequester) {
     val language = rememberPref(repo, Setting.Language)
     val clock = rememberPref(repo, Setting.Clock24h)
     val last = rememberPref(repo, Setting.StartWithLastChannel)
+    val wifiOnly = rememberPref(repo, Setting.DownloadWifiOnly)
     val section = rememberPref(repo, Setting.DefaultSection)
     val refresh = rememberPref(repo, Setting.AutoRefreshHours)
     val tmdb = rememberPref(repo, Setting.TmdbEnabled)
@@ -242,6 +243,7 @@ private fun GeneralPage(repo: Repository, onExitLeft: () -> FocusRequester) {
             )
         }
         item { ToggleRow(uiContext.getString(R.string.ui_online_metadata), tmdb.value, tmdb.set) }
+        item { ToggleRow(uiContext.getString(R.string.dl_wifi_only), wifiOnly.value, wifiOnly.set, subtitle = uiContext.getString(R.string.dl_wifi_only_hint)) }
     }
 }
 

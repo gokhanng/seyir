@@ -453,6 +453,19 @@ suspend fun Repository.movieDetails(playlist: Playlist, stream: Stream): VodInfo
 /** Series info with missing plot / cover / backdrop filled from TMDB. */
 suspend fun Repository.seriesDetails(playlist: Playlist, seriesId: String): SeriesInfo {
     cachedSeriesDetails(playlist.id, seriesId)?.let { return it }
+    // Offline (or provider down): the last copy saved on disk keeps the page and downloaded episodes usable.
+    val fresh = try {
+        fetchSeriesDetails(playlist, seriesId)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return SeriesDiskCache.read(appContext, playlist.id, seriesId)?.also { putSeriesDetails(playlist.id, seriesId, it) } ?: throw e
+    }
+    SeriesDiskCache.write(appContext, playlist.id, seriesId, fresh)
+    return fresh
+}
+
+private suspend fun Repository.fetchSeriesDetails(playlist: Playlist, seriesId: String): SeriesInfo {
     val info = seriesInfo(playlist, seriesId)
     val listTmdbId = runCatching { content(playlist, ContentType.SERIES).items.firstOrNull { it.id == seriesId }?.tmdbId }.getOrNull()
     val providerTmdbId = info.tmdbId ?: listTmdbId

@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -43,6 +45,7 @@ class DownloadService : Service() {
     @Volatile private var bytes = 0L
     @Volatile private var total = 0L
     @Volatile private var languageContext: Context? = null
+    @Volatile private var waiting: Int? = null
 
     private fun message(id: Int, vararg args: Any): String = (languageContext ?: this).getString(id, *args)
 
@@ -99,7 +102,18 @@ class DownloadService : Service() {
             dao.requeueRunning()
             while (scope.isActive && !Downloads.held) {
                 val next = dao.nextQueued() ?: break
-                download(dao, client, next)
+                // Wait (notification says why) until a usable connection is there; the user can stop from the notification.
+                val wait = waitReason(repo)
+                if (wait != null) {
+                    if (waiting != wait) {
+                        waiting = wait
+                        updateNotification()
+                    }
+                    delay(5_000)
+                    continue
+                }
+                if (waiting != null) waiting = null
+                download(dao, client, next, repo)
             }
         } finally {
             current = null
@@ -109,7 +123,16 @@ class DownloadService : Service() {
         }
     }
 
-    private suspend fun download(dao: DownloadDao, client: okhttp3.OkHttpClient, d: Download) {
+    /** Why downloading cannot start now (string id), or null when it can. */
+    private suspend fun waitReason(repo: dev.iptv.player.data.Repository): Int? {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return null
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return R.string.dl_waiting_network
+        if (cm.isActiveNetworkMetered && repo.settings.get(Setting.DownloadWifiOnly)) return R.string.dl_waiting_wifi
+        return null
+    }
+
+    private suspend fun download(dao: DownloadDao, client: okhttp3.OkHttpClient, d: Download, repo: dev.iptv.player.data.Repository) {
         val dir = Downloads.dir(this)
         val part = d.filePath?.takeIf { it.endsWith(".part") }?.let(::File) ?: newPartFile(dir, d)
         dao.put(d.copy(status = DlStatus.RUNNING, filePath = part.path, error = null))
@@ -130,6 +153,8 @@ class DownloadService : Service() {
                 delay(2_000)
                 dao.setProgress(d.id, bytes, total)
                 updateNotification()
+                // Left Wi-Fi (or lost the connection): stop here, the item goes back to the queue and waits.
+                if (waitReason(repo) != null) downloader.stop()
             }
         }
         val result = runCatching { downloader.run() }
@@ -208,11 +233,12 @@ class DownloadService : Service() {
         val b = bytes
         val percent = if (t > 0) (b * 100 / t).toInt().coerceIn(0, 100) else -1
         val text = if (t > 0) "${RecordingMath.formatBytes(b)} / ${RecordingMath.formatBytes(t)}" else RecordingMath.formatBytes(b)
+        val waitingFor = waiting
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(currentTitle.ifEmpty { message(R.string.dl_notification_title) })
-            .setContentText(text)
-            .setProgress(100, percent.coerceAtLeast(0), percent < 0)
+            .setContentTitle(if (waitingFor != null) message(R.string.dl_notification_title) else currentTitle.ifEmpty { message(R.string.dl_notification_title) })
+            .setContentText(if (waitingFor != null) message(waitingFor) else text)
+            .apply { if (waitingFor == null) setProgress(100, percent.coerceAtLeast(0), percent < 0) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
