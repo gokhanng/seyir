@@ -20,3 +20,25 @@ jobs:
         with:
           name: debug-apk
           path: app/build/outputs/apk/debug/*.apk
+      # TV release build, signed with the TV key from the repository secrets (same key as the installed app).
+      - name: Signed release APK (TV)
+        if: github.ref == 'refs/heads/tv-release'
+        env:
+          KEYSTORE_B64: ${{ secrets.TV_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.TV_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TV_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TV_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "TV_KEYSTORE_B64 secret missing"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/seyir-tv.keystore"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/seyir-tv.keystore" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+          ./gradlew assembleRelease
+          rm -f keystore.properties "$RUNNER_TEMP/seyir-tv.keystore"
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          "$apksigner" verify --print-certs app/build/outputs/apk/release/*.apk | grep -i "SHA-256"
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/tv-release'
+        with:
+          name: tv-release-apk
+          path: app/build/outputs/apk/release/*.apk
